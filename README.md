@@ -1,4 +1,4 @@
-# 🐾 CatPP
+# 🐾 CatPP `v1.0.1`
 
 <p align="center">
   <strong>A blazing-fast, lightweight, pixel-perfect C++ Runner and Code Editor for Windows.</strong><br>
@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Version-1.0.1-blue?style=for-the-badge" alt="Version 1.0.1" />
   <a href="https://github.com/ARUEXP/CatPP/releases/latest"><img src="https://img.shields.io/github/v/release/ARUEXP/CatPP?style=for-the-badge&color=blue" alt="Release" /></a>
   <img src="https://img.shields.io/badge/Language-C%2B%2B17-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white" alt="C++17" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows" />
@@ -50,21 +51,24 @@ Unlike modern editors that run on gigabytes of RAM and heavy JavaScript runtimes
 ### 📝 Smart C++ Code Editor
 - **RichEdit + TOM Core**: Powered by Win32 RichEdit and the Text Object Model (`ITextDocument`) for flicker-free, undo-safe text manipulation.
 - **Real-Time Syntax Highlighting**: Colorizes keywords, types, control flow, strings, comments, preprocessor directives, and numbers.
-- **Smooth Caret**: Custom gliding caret with smooth interpolation and blinking behavior.
-- **IntelliSense & Snippets**: VS Code-style autocomplete overlay with interactive popup filtering for keywords and boilerplate snippets (`class`, `struct`, `template`, `for`, `switch`, etc.).
-- **Smart Indentation**: Auto-indentation (4-space logical indents), auto-closing braces/brackets/quotes, and selected block indentation (`Tab` / `Shift+Tab`).
+- **Smooth Caret**: Custom gliding caret with smooth fade, classic blink, or solid styles.
+- **IntelliSense & Snippets**: Autocomplete overlay with C++ snippets (`class`, `struct`, `template`, `for`, `switch`, etc.) and buffer symbol completion.
+- **Smart Structural Indentation & Auto-Format**: Context-aware C++ indentation for snippets, `switch`/`case`, `class` access specifiers, and braces, plus automatic formatting on **Run** and **Paste** (`Ctrl+Shift+F` anytime).
 - **Quick Commenting**: One-touch line and block commenting (`Ctrl+/`).
-- **Line Gutter**: Dedicated line numbering gutter synced with smooth editor scrolling.
+- **Line Gutter**: Dedicated line numbering gutter synced with smooth editor scrolling and optional active-line highlight.
 
-### ⚙️ Integrated Compiler & Process Runner
-- **One-Click Run (`Ctrl+R`)**: Automatically invokes MinGW GCC/G++ to compile and execute your C++ source in a single keystroke.
-- **Interactive Console Output**: Live dual-pane view with real-time streamed stdout and stderr pipes. Supports interactive standard input (`stdin`) directly from the output console.
-- **Diagnostic Jump-to-Error**: Background compilation checks syntax errors. **Double-click any compiler error** in the output console to jump the editor cursor directly to the exact line and column!
+### ⚙️ Integrated Compiler, Settings & Process Runner
+- **One-Click Run (`Ctrl+R`)**: Auto-formats and invokes MinGW GCC/G++ to compile and execute your C++ source in a single keystroke.
+- **On-Demand Syntax Check (`Ctrl+B`)**: Fast manual `g++ -fsyntax-only` check with zero background lag while typing.
+- **Settings Menu (`Ctrl+,`)**: Clean 3-tab settings dialog (**Appearance**, **Editor**, **Compiler**) persisted to `%LOCALAPPDATA%\CatPP\settings.ini`.
+- **Interactive Console Output**: Live dual-pane view with a draggable splitter, toggleable output pane (`Ctrl+J`), real-time streamed stdout/stderr pipes, and interactive `stdin` support.
+- **Diagnostic Jump-to-Error**: **Double-click any compiler error** in the output console to jump the editor cursor directly to the exact line and column!
 - **Asynchronous Execution**: Compilation and target process execution run in dedicated child threads/pipes, keeping the UI silky smooth at all times.
 
 ### 📂 Built-in File Explorer & Tooling
 - **Project Tree Navigator (`Ctrl+E`)**: Collapsible sidebar with directory tree browsing and custom-vector SVG file/folder icons.
-- **Modal Find & Replace (`Ctrl+F`, `Ctrl+H`, `F3`)**: Custom-painted dialog for finding and replacing occurrences with wrap-around navigation.
+- **Inline Find & Replace (`Ctrl+F`, `Ctrl+H`, `F3` / `Shift+F3`)**: Floating compact bar for finding and replacing occurrences with wrap-around navigation.
+- **Go to Line (`Ctrl+G`)**: Jump directly to any line number.
 - **Drag & Drop**: Drag any `.cpp` file or project folder straight into the window to open.
 - **Native-Look Modals**: No dated Windows 95 message boxes — custom styled dialogs matching the active editor theme.
 
@@ -74,18 +78,27 @@ Unlike modern editors that run on gigabytes of RAM and heavy JavaScript runtimes
 
 | Shortcut | Description |
 | :--- | :--- |
-| `Ctrl + R` | **Compile & Run** active file |
+| `Ctrl + R` | **Compile & Run** active file (auto-formats C++ first) |
+| `Ctrl + B` | **Manual Syntax Check** (`g++ -fsyntax-only`) |
+| `Ctrl + ,` | Open **Settings** dialog |
 | `Ctrl + S` | **Save** file |
+| `Ctrl + Shift + S` | **Save As** |
 | `Ctrl + O` | **Open** C++ file |
 | `Ctrl + N` | **New** file buffer |
 | `Ctrl + E` | Toggle **File Explorer** sidebar |
+| `Ctrl + J` | Toggle **Output** pane |
+| `Ctrl + L` | **Clear** output console |
 | `Ctrl + T` | Cycle **Theme** (Void → One Light → One Dark) |
 | `Ctrl + F` | **Find** in file |
 | `Ctrl + H` | **Find & Replace** |
-| `F3` | Find **Next** |
+| `F3` / `Shift + F3` | Find **Next / Previous** |
+| `Ctrl + G` | **Go to Line** |
+| `Ctrl + Shift + F` | **Format** C++ code |
 | `Ctrl + /` | Toggle **Comment** on line or selection |
 | `Ctrl + D` | **Duplicate** line or selection |
 | `Ctrl + Shift + K` | **Delete** current line |
+| `Alt + Up / Down` | **Move** line(s) up or down |
+| `Ctrl + Enter` | Insert **blank line** below (or above with `Shift`) |
 | `Ctrl + Z` | **Undo** |
 | `Ctrl + Y` / `Ctrl + Shift + Z` | **Redo** |
 | `Tab` / `Shift + Tab` | **Indent / Outdent** selection |
