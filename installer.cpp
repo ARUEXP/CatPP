@@ -1106,12 +1106,27 @@ static const COLORREF COL_TEXT   = RGB(236, 238, 244);
 static const COLORREF COL_MUTED  = RGB(130, 136, 150);
 static const COLORREF COL_ACCENT = RGB(74, 222, 128);
 
+static WNDPROC g_origLogProc = NULL;
+static void invalidateLogSb() {
+    if (!g_hWnd) return;
+    RECT rc; GetClientRect(g_hWnd, &rc);
+    RECT sr = { rc.right - dpx(36), dpx(95), rc.right - dpx(23), dpx(329) };
+    InvalidateRect(g_hWnd, &sr, FALSE);
+}
+static LRESULT CALLBACK LogSubProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    LRESULT r = CallWindowProcW(g_origLogProc, h, m, w, l);
+    if (m == WM_MOUSEWHEEL || m == WM_VSCROLL || m == WM_KEYDOWN || m == EM_SCROLLCARET)
+        invalidateLogSb();
+    return r;
+}
+
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_APPENDLOG: {
         std::wstring* s = (std::wstring*)l;
         appendLogLine(s->c_str());
         delete s;
+        invalidateLogSb();
         return 0;
     }
     case WM_SETPROG:
@@ -1172,6 +1187,30 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SelectObject(dc, oldP);
         SelectObject(dc, oldB);
         DeleteObject(pen);
+        // Custom slim scrollbar matching the theme
+        if (g_hLog) {
+            int total = (int)SendMessageW(g_hLog, EM_GETLINECOUNT, 0, 0);
+            int first = (int)SendMessageW(g_hLog, EM_GETFIRSTVISIBLELINE, 0, 0);
+            RECT lrc; GetClientRect(g_hLog, &lrc);
+            int vis = std::max(1, (int)(lrc.bottom - lrc.top) / std::max(1, dpx(16)));
+            if (total > vis) {
+                int sbW = std::max(4, dpx(5));
+                int sbX = rc.right - dpx(24) - sbW - dpx(4);
+                int sbT = dpx(102), sbB = dpx(322);
+                int trackH = sbB - sbT;
+                HBRUSH tkBr = CreateSolidBrush(RGB(26, 28, 34));
+                RECT trk = { sbX, sbT, sbX + sbW, sbB };
+                FillRect(dc, &trk, tkBr);
+                DeleteObject(tkBr);
+                int thumbH = std::max(dpx(24), trackH * vis / total);
+                int maxFirst = std::max(1, total - vis);
+                int thumbY = sbT + (trackH - thumbH) * std::min(first, maxFirst) / maxFirst;
+                HBRUSH thBr = CreateSolidBrush(RGB(68, 72, 86));
+                RECT thm = { sbX, thumbY, sbX + sbW, thumbY + thumbH };
+                FillRect(dc, &thm, thBr);
+                DeleteObject(thBr);
+            }
+        }
         EndPaint(h, &ps);
         return 0;
     }
@@ -1320,18 +1359,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
                              WS_CHILD | WS_VISIBLE, dpx(24), dpx(45), dpx(512), dpx(18), h, NULL, hi, NULL);
     g_hBar = NULL;
     g_hLog = CreateWindowExW(0, L"EDIT", L"",
-                             WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-                             dpx(24), dpx(96), dpx(512), dpx(232), h, NULL, hi, NULL);
-    // Dark scrollbar on log box
-    {
-        typedef HRESULT (WINAPI *SetThemeFn)(HWND, LPCWSTR, LPCWSTR);
-        HMODULE uxt = LoadLibraryW(L"uxtheme.dll");
-        if (uxt) {
-            SetThemeFn st = (SetThemeFn)GetProcAddress(uxt, "SetWindowTheme");
-            if (st) st(g_hLog, L"DarkMode_Explorer", NULL);
-            FreeLibrary(uxt);
-        }
-    }
+                             WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
+                             dpx(24), dpx(96), dpx(500), dpx(232), h, NULL, hi, NULL);
+    g_origLogProc = (WNDPROC)SetWindowLongPtrW(g_hLog, GWLP_WNDPROC, (LONG_PTR)LogSubProc);
     g_hLaunch = CreateWindowExW(0, L"BUTTON", L"Launch CatPP",
                                 WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, dpx(316), dpx(344), dpx(120), dpx(30), h, (HMENU)(INT_PTR)3, hi, NULL);
     g_hClose = CreateWindowExW(0, L"BUTTON", L"Close",
