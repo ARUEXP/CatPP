@@ -38,7 +38,7 @@
 #include <string>
 #include <vector>
 
-static const wchar_t* APP_VERSION = L"14.0.0";
+static const wchar_t* APP_VERSION = L"1.2";
 enum { IDR_APP = 101, IDR_ZIP = 102, IDR_BUSYBOX = 103, IDI_MAIN = 1 };
 
 // ---------------------------------------------------------------------------
@@ -938,6 +938,7 @@ static bool doInstall() {
         bool bbOk = fileExists(bb) || writeResourceToFile(IDR_BUSYBOX, bb);
         bool exOk = false;
         if (bbOk) {
+            LOGF(L"  compiler: extracting (this may take a moment)...");
             std::wstring cmd = quote(bb) + L" unzip -o -q " + quote(zipDest()) + L" -d " + quote(mingwDir());
             exOk = runAndWait(cmd, mingwBaseDir(), 10 * 60 * 1000) && fileExists(gppPath());
         }
@@ -1093,6 +1094,16 @@ static void appendLogLine(const wchar_t* line) {
     SendMessageW(g_hLog, EM_SCROLLCARET, 0, 0);
 }
 
+static int g_progPct = 0;
+static HBRUSH g_hBgBrush = NULL;
+static HBRUSH g_hCardBrush = NULL;
+static const COLORREF COL_BG     = RGB(10, 10, 12);
+static const COLORREF COL_CARD   = RGB(18, 18, 22);
+static const COLORREF COL_BORDER = RGB(42, 44, 52);
+static const COLORREF COL_TEXT   = RGB(236, 238, 244);
+static const COLORREF COL_MUTED  = RGB(130, 136, 150);
+static const COLORREF COL_ACCENT = RGB(74, 222, 128);
+
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_APPENDLOG: {
@@ -1102,7 +1113,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_SETPROG:
-        SendMessageW(g_hBar, PBM_SETPOS, w, 0);
+        g_progPct = (int)w;
+        { RECT pr = { 24, 72, 536, 80 }; InvalidateRect(h, &pr, FALSE); }
         return 0;
     case WM_WORKDONE: {
         bool uninstall = (bool)(INT_PTR)GetWindowLongPtrW(h, GWLP_USERDATA);
@@ -1112,7 +1124,83 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                                          : L"Your C++ and shader files now open in CatPP.");
         EnableWindow(g_hClose, TRUE);
         if (!uninstall && g_installedOk) EnableWindow(g_hLaunch, TRUE);
+        InvalidateRect(g_hClose, NULL, TRUE);
+        InvalidateRect(g_hLaunch, NULL, TRUE);
         return 0;
+    }
+    case WM_CTLCOLORSTATIC: {
+        HDC dc = (HDC)w;
+        HWND ctrl = (HWND)l;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, (ctrl == g_hHeader) ? COL_TEXT : COL_MUTED);
+        return (LRESULT)g_hBgBrush;
+    }
+    case WM_CTLCOLOREDIT: {
+        HDC dc = (HDC)w;
+        SetBkColor(dc, COL_CARD);
+        SetTextColor(dc, COL_TEXT);
+        return (LRESULT)g_hCardBrush;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, g_hBgBrush);
+        // Smooth flat progress bar track & fill
+        RECT tr = { 24, 72, rc.right - 24, 78 };
+        HBRUSH trBr = CreateSolidBrush(RGB(32, 34, 42));
+        FillRect(dc, &tr, trBr);
+        DeleteObject(trBr);
+        int pct = g_progPct < 0 ? 0 : (g_progPct > 100 ? 100 : g_progPct);
+        if (pct > 0) {
+            RECT fr = { tr.left, tr.top, tr.left + (tr.right - tr.left) * pct / 100, tr.bottom };
+            HBRUSH frBr = CreateSolidBrush(COL_ACCENT);
+            FillRect(dc, &fr, frBr);
+            DeleteObject(frBr);
+        }
+        // Subtle 1px border around the log card
+        RECT lr = { 23, 95, rc.right - 23, 329 };
+        HPEN pen = CreatePen(PS_SOLID, 1, COL_BORDER);
+        HGDIOBJ oldP = SelectObject(dc, pen);
+        HGDIOBJ oldB = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Rectangle(dc, lr.left, lr.top, lr.right, lr.bottom);
+        SelectObject(dc, oldP);
+        SelectObject(dc, oldB);
+        DeleteObject(pen);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_DRAWITEM: {
+        LPDRAWITEMSTRUCT di = (LPDRAWITEMSTRUCT)l;
+        if (di->CtlType != ODT_BUTTON) break;
+        bool disabled = (di->itemState & ODS_DISABLED) != 0;
+        bool isLaunch = (di->CtlID == 3);
+        bool pressed  = (di->itemState & ODS_SELECTED) != 0;
+        COLORREF bg = isLaunch
+            ? (disabled ? RGB(28, 30, 36) : (pressed ? RGB(52, 180, 100) : COL_ACCENT))
+            : (disabled ? RGB(20, 21, 26) : (pressed ? RGB(44, 46, 54) : RGB(28, 30, 36)));
+        COLORREF fg = isLaunch
+            ? (disabled ? COL_MUTED : RGB(10, 12, 14))
+            : (disabled ? COL_MUTED : COL_TEXT);
+        HBRUSH br = CreateSolidBrush(bg);
+        FillRect(di->hDC, &di->rcItem, br);
+        DeleteObject(br);
+        if (!isLaunch || disabled) {
+            HPEN pen = CreatePen(PS_SOLID, 1, COL_BORDER);
+            HGDIOBJ oldP = SelectObject(di->hDC, pen);
+            HGDIOBJ oldB = SelectObject(di->hDC, GetStockObject(NULL_BRUSH));
+            Rectangle(di->hDC, di->rcItem.left, di->rcItem.top, di->rcItem.right, di->rcItem.bottom);
+            SelectObject(di->hDC, oldP);
+            SelectObject(di->hDC, oldB);
+            DeleteObject(pen);
+        }
+        wchar_t txt[64] = {};
+        GetWindowTextW(di->hwndItem, txt, 63);
+        SetBkMode(di->hDC, TRANSPARENT);
+        SetTextColor(di->hDC, fg);
+        DrawTextW(di->hDC, txt, -1, &di->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        return TRUE;
     }
     case WM_COMMAND:
         if (LOWORD(w) == 2) { // Close
@@ -1123,6 +1211,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_DESTROY:
+        if (g_hBgBrush) { DeleteObject(g_hBgBrush); g_hBgBrush = NULL; }
+        if (g_hCardBrush) { DeleteObject(g_hCardBrush); g_hCardBrush = NULL; }
         PostQuitMessage(0);
         return 0;
     }
@@ -1151,23 +1241,41 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     }
     INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_PROGRESS_CLASS };
     InitCommonControlsEx(&icc);
+    g_hBgBrush = CreateSolidBrush(COL_BG);
+    g_hCardBrush = CreateSolidBrush(COL_CARD);
     WNDCLASSW wc{};
     wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hi;
     wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hbrBackground = g_hBgBrush;
     wc.lpszClassName = L"CatPPSetup";
     RegisterClassW(&wc);
     HWND h = CreateWindowExW(0, L"CatPPSetup", L"CatPP Setup",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                             CW_USEDEFAULT, CW_USEDEFAULT, 560, 410,
+                             CW_USEDEFAULT, CW_USEDEFAULT, 576, 420,
                              NULL, NULL, hi, NULL);
     if (!h) return 1;
+    // Dark titlebar / border on Windows 11 (ignored on older Windows)
+    {
+        typedef HRESULT (WINAPI *DwmSetAttrFn)(HWND, DWORD, LPCVOID, DWORD);
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm) {
+            DwmSetAttrFn fn = (DwmSetAttrFn)GetProcAddress(dwm, "DwmSetWindowAttribute");
+            if (fn) {
+                BOOL dark = TRUE;
+                fn(h, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+                COLORREF cap = COL_BG, brd = COL_BORDER;
+                fn(h, 35 /* DWMWA_CAPTION_COLOR */, &cap, sizeof(cap));
+                fn(h, 34 /* DWMWA_BORDER_COLOR */, &brd, sizeof(brd));
+            }
+            FreeLibrary(dwm);
+        }
+    }
     g_hWnd = h;
     SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)(uninstall ? 1 : 0));
-    HFONT hf = CreateFontW(-14, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+    HFONT hf = CreateFontW(-17, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                            DEFAULT_PITCH, L"Segoe UI");
     HFONT hfLog = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -1177,19 +1285,17 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                                 DEFAULT_PITCH, L"Segoe UI");
     g_hHeader = CreateWindowExW(0, L"STATIC", uninstall ? L"Uninstalling CatPP..." : L"Installing CatPP...",
-                                WS_CHILD | WS_VISIBLE, 18, 14, 520, 24, h, NULL, hi, NULL);
-    g_hSub = CreateWindowExW(0, L"STATIC", L"CatPP 14.0.0 - the C++ editor with flowchart mode",
-                             WS_CHILD | WS_VISIBLE, 18, 40, 520, 18, h, NULL, hi, NULL);
-    g_hBar = CreateWindowExW(0, PROGRESS_CLASS, L"", WS_CHILD | WS_VISIBLE, 18, 66, 520, 16, h, NULL, hi, NULL);
-    SendMessageW(g_hBar, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
-    SendMessageW(g_hBar, PBM_SETSTEP, 1, 0);
-    g_hLog = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                                WS_CHILD | WS_VISIBLE, 24, 18, 512, 24, h, NULL, hi, NULL);
+    g_hSub = CreateWindowExW(0, L"STATIC", L"CatPP v1.2 — lightweight C++ editor & runner",
+                             WS_CHILD | WS_VISIBLE, 24, 45, 512, 18, h, NULL, hi, NULL);
+    g_hBar = NULL;
+    g_hLog = CreateWindowExW(0, L"EDIT", L"",
                              WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-                             18, 92, 520, 238, h, NULL, hi, NULL);
+                             24, 96, 512, 232, h, NULL, hi, NULL);
     g_hLaunch = CreateWindowExW(0, L"BUTTON", L"Launch CatPP",
-                                WS_CHILD | WS_VISIBLE, 318, 342, 120, 28, h, (HMENU)(INT_PTR)3, hi, NULL);
+                                WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 316, 344, 120, 30, h, (HMENU)(INT_PTR)3, hi, NULL);
     g_hClose = CreateWindowExW(0, L"BUTTON", L"Close",
-                               WS_CHILD | WS_VISIBLE, 448, 342, 90, 28, h, (HMENU)(INT_PTR)2, hi, NULL);
+                               WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 446, 344, 90, 30, h, (HMENU)(INT_PTR)2, hi, NULL);
     EnableWindow(g_hClose, FALSE);
     EnableWindow(g_hLaunch, FALSE);
     SendMessageW(g_hHeader, WM_SETFONT, (WPARAM)hf, TRUE);
