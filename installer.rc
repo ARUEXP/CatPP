@@ -2,6 +2,7 @@
 101 RCDATA "CatPP.exe"
 102 RCDATA "compiler/mingw.zip"
 103 RCDATA "busybox64.exe"
+104 RCDATA "GoogleSansCode-Var.ttf"
 
 1 VERSIONINFO
 FILEVERSION 1,2,0,0

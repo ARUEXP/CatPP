@@ -39,7 +39,7 @@
 #include <vector>
 
 static const wchar_t* APP_VERSION = L"1.2";
-enum { IDR_APP = 101, IDR_ZIP = 102, IDR_BUSYBOX = 103, IDI_MAIN = 1 };
+enum { IDR_APP = 101, IDR_ZIP = 102, IDR_BUSYBOX = 103, IDR_FONT = 104, IDI_MAIN = 1 };
 
 // ---------------------------------------------------------------------------
 // tiny utilities
@@ -1094,6 +1094,8 @@ static void appendLogLine(const wchar_t* line) {
     SendMessageW(g_hLog, EM_SCROLLCARET, 0, 0);
 }
 
+static int g_dpi = 96;
+static inline int dpx(int px) { return MulDiv(px, g_dpi, 96); }
 static int g_progPct = 0;
 static HBRUSH g_hBgBrush = NULL;
 static HBRUSH g_hCardBrush = NULL;
@@ -1114,10 +1116,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_SETPROG:
         g_progPct = (int)w;
-        { RECT pr = { 24, 72, 536, 80 }; InvalidateRect(h, &pr, FALSE); }
+        { RECT rc; GetClientRect(h, &rc); RECT pr = { dpx(24), dpx(72), rc.right - dpx(24), dpx(80) }; InvalidateRect(h, &pr, FALSE); }
         return 0;
     case WM_WORKDONE: {
         bool uninstall = (bool)(INT_PTR)GetWindowLongPtrW(h, GWLP_USERDATA);
+        g_progPct = 100;
+        InvalidateRect(h, NULL, FALSE);
         SetWindowTextW(g_hHeader, uninstall ? L"CatPP uninstalled"
                                             : (g_installedOk ? L"CatPP installed" : L"Finished with errors"));
         SetWindowTextW(g_hSub, uninstall ? L"Previous default apps were restored."
@@ -1148,7 +1152,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         GetClientRect(h, &rc);
         FillRect(dc, &rc, g_hBgBrush);
         // Smooth flat progress bar track & fill
-        RECT tr = { 24, 72, rc.right - 24, 78 };
+        RECT tr = { dpx(24), dpx(72), rc.right - dpx(24), dpx(78) };
         HBRUSH trBr = CreateSolidBrush(RGB(32, 34, 42));
         FillRect(dc, &tr, trBr);
         DeleteObject(trBr);
@@ -1160,8 +1164,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             DeleteObject(frBr);
         }
         // Subtle 1px border around the log card
-        RECT lr = { 23, 95, rc.right - 23, 329 };
-        HPEN pen = CreatePen(PS_SOLID, 1, COL_BORDER);
+        RECT lr = { dpx(23), dpx(95), rc.right - dpx(23), dpx(329) };
+        HPEN pen = CreatePen(PS_SOLID, std::max(1, dpx(1)), COL_BORDER);
         HGDIOBJ oldP = SelectObject(dc, pen);
         HGDIOBJ oldB = SelectObject(dc, GetStockObject(NULL_BRUSH));
         Rectangle(dc, lr.left, lr.top, lr.right, lr.bottom);
@@ -1241,6 +1245,30 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     }
     INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_PROGRESS_CLASS };
     InitCommonControlsEx(&icc);
+    // Per-monitor DPI awareness (Windows 10+) with system DPI fallback
+    {
+        typedef BOOL (WINAPI *SetDpiCtxFn)(DPI_AWARENESS_CONTEXT);
+        HMODULE u32 = GetModuleHandleW(L"user32.dll");
+        SetDpiCtxFn fn = u32 ? (SetDpiCtxFn)GetProcAddress(u32, "SetProcessDpiAwarenessContext") : NULL;
+        if (fn) fn((DPI_AWARENESS_CONTEXT)-4 /* PER_MONITOR_AWARE_V2 */);
+        else SetProcessDPIAware();
+        HDC sdc = GetDC(NULL);
+        if (sdc) { g_dpi = GetDeviceCaps(sdc, LOGPIXELSX); ReleaseDC(NULL, sdc); }
+        if (g_dpi < 96) g_dpi = 96;
+    }
+    // Load bundled Google Sans Code font from resource
+    {
+        HRSRC rs = FindResourceW(hi, MAKEINTRESOURCEW(IDR_FONT), RT_RCDATA);
+        if (rs) {
+            HGLOBAL hg = LoadResource(hi, rs);
+            DWORD sz = SizeofResource(hi, rs);
+            void* ptr = hg ? LockResource(hg) : NULL;
+            if (ptr && sz > 0) {
+                DWORD nFonts = 0;
+                AddFontMemResourceEx(ptr, sz, NULL, &nFonts);
+            }
+        }
+    }
     g_hBgBrush = CreateSolidBrush(COL_BG);
     g_hCardBrush = CreateSolidBrush(COL_CARD);
     WNDCLASSW wc{};
@@ -1252,9 +1280,11 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     wc.hbrBackground = g_hBgBrush;
     wc.lpszClassName = L"CatPPSetup";
     RegisterClassW(&wc);
+    RECT wr = { 0, 0, dpx(560), dpx(394) };
+    AdjustWindowRectEx(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE, 0);
     HWND h = CreateWindowExW(0, L"CatPPSetup", L"CatPP Setup",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                             CW_USEDEFAULT, CW_USEDEFAULT, 576, 420,
+                             CW_USEDEFAULT, CW_USEDEFAULT, wr.right - wr.left, wr.bottom - wr.top,
                              NULL, NULL, hi, NULL);
     if (!h) return 1;
     // Dark titlebar / border on Windows 11 (ignored on older Windows)
@@ -1275,27 +1305,37 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     }
     g_hWnd = h;
     SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)(uninstall ? 1 : 0));
-    HFONT hf = CreateFontW(-17, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+    HFONT hf = CreateFontW(-dpx(17), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                           DEFAULT_PITCH, L"Segoe UI");
-    HFONT hfLog = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                           DEFAULT_PITCH, L"Google Sans Code");
+    HFONT hfLog = CreateFontW(-dpx(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                              FIXED_PITCH, L"Consolas");
-    HFONT hfSmall = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              FIXED_PITCH, L"Google Sans Code");
+    HFONT hfSmall = CreateFontW(-dpx(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                                DEFAULT_PITCH, L"Segoe UI");
+                                DEFAULT_PITCH, L"Google Sans Code");
     g_hHeader = CreateWindowExW(0, L"STATIC", uninstall ? L"Uninstalling CatPP..." : L"Installing CatPP...",
-                                WS_CHILD | WS_VISIBLE, 24, 18, 512, 24, h, NULL, hi, NULL);
+                                WS_CHILD | WS_VISIBLE, dpx(24), dpx(18), dpx(512), dpx(24), h, NULL, hi, NULL);
     g_hSub = CreateWindowExW(0, L"STATIC", L"CatPP v1.2 — lightweight C++ editor & runner",
-                             WS_CHILD | WS_VISIBLE, 24, 45, 512, 18, h, NULL, hi, NULL);
+                             WS_CHILD | WS_VISIBLE, dpx(24), dpx(45), dpx(512), dpx(18), h, NULL, hi, NULL);
     g_hBar = NULL;
     g_hLog = CreateWindowExW(0, L"EDIT", L"",
                              WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-                             24, 96, 512, 232, h, NULL, hi, NULL);
+                             dpx(24), dpx(96), dpx(512), dpx(232), h, NULL, hi, NULL);
+    // Dark scrollbar on log box
+    {
+        typedef HRESULT (WINAPI *SetThemeFn)(HWND, LPCWSTR, LPCWSTR);
+        HMODULE uxt = LoadLibraryW(L"uxtheme.dll");
+        if (uxt) {
+            SetThemeFn st = (SetThemeFn)GetProcAddress(uxt, "SetWindowTheme");
+            if (st) st(g_hLog, L"DarkMode_Explorer", NULL);
+            FreeLibrary(uxt);
+        }
+    }
     g_hLaunch = CreateWindowExW(0, L"BUTTON", L"Launch CatPP",
-                                WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 316, 344, 120, 30, h, (HMENU)(INT_PTR)3, hi, NULL);
+                                WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, dpx(316), dpx(344), dpx(120), dpx(30), h, (HMENU)(INT_PTR)3, hi, NULL);
     g_hClose = CreateWindowExW(0, L"BUTTON", L"Close",
-                               WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 446, 344, 90, 30, h, (HMENU)(INT_PTR)2, hi, NULL);
+                               WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, dpx(446), dpx(344), dpx(90), dpx(30), h, (HMENU)(INT_PTR)2, hi, NULL);
     EnableWindow(g_hClose, FALSE);
     EnableWindow(g_hLaunch, FALSE);
     SendMessageW(g_hHeader, WM_SETFONT, (WPARAM)hf, TRUE);
