@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ARUEXP/CatPP/releases/latest/download/CatPP.exe">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download-CatPP.exe_(Standalone)-brightgreen?style=for-the-badge" alt="Download CatPP.exe" />
+  <a href="https://github.com/ARUEXP/CatPP/releases/latest/download/CatPP-Setup.exe">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download-CatPP--Setup.exe_(All--in--One)-brightgreen?style=for-the-badge" alt="Download CatPP-Setup.exe" />
   </a>
 </p>
 
@@ -38,14 +38,12 @@ Unlike modern editors that run on gigabytes of RAM and heavy JavaScript runtimes
 - **Responsive rendering**: High-refresh paced animation loop driven by `QueryPerformanceCounter` (QPC).
 
 ### 🎨 Modern Frameless Aesthetic
-- **macOS-style window chrome**: Custom vector traffic-light window controls (Close, Minimize, Maximize) with hover and press micro-interactions.
+- **Windows-style frameless chrome**: Custom vector square window controls (Close, Maximize/Restore, Minimize) with hover highlights and no border when maximized.
 - **Multi-Theme Engine**: Seamlessly cycle between themes (`Ctrl+T`):
   - 🌌 **Amoled**: Pure OLED pitch black for ultra-focus.
   - 🌘 **One Dark Pro**: Subtle, balanced dark mode with rich syntax contrast.
 - **Hand-crafted Custom Scrollbars**: Custom-rendered track and thumb with hover glow, drag hysteresis, and smooth easing — eliminating clunky default OS scrollbars.
-- **Embedded Typography**: Bundled high-legibility fonts embedded as binary Windows resources:
-  - *Google Sans Code* (Regular & Italic)
-  - *Space Grotesk*
+- **Embedded Typography**: Bundled high-legibility fonts embedded as binary Windows resources (*Google Sans Code* Regular & Italic, *Space Grotesk*).
 
 ### 📝 Smart C++ Code Editor
 - **RichEdit + TOM Core**: Powered by Win32 RichEdit and the Text Object Model (`ITextDocument`) for flicker-free, undo-safe text manipulation.
