@@ -17,6 +17,8 @@ app.o
 compiler/
 release/compiler/
 !release/CatPP.exe
+!/busybox64.exe
+!/ftlc.exe
 
 # Local compiler paths & developer configuration
 gpp_path.txt
