@@ -772,28 +772,11 @@ static void drawShadow(HDC dc, const RECT &r, int rad)
         sg.FillPath(&sb, &gp);
     }
 }
-static void drawHaloGlow(HDC dc, const RECT &r, int rad, COLORREF col, int strength = 38)
-{
-    if (!gSet.haloMode) return;
-    Graphics hg(dc);
-    hg.SetSmoothingMode(SmoothingModeAntiAlias);
-    BYTE cr = GetRValue(col), cg = GetGValue(col), cb = GetBValue(col);
-    for (int i = 4; i >= 1; i--)
-    {
-        float pad = (float)dpx(i * 3);
-        GraphicsPath gp;
-        addRoundRectPath(gp, r.left - pad, r.top - pad,
-                         (r.right - r.left) + pad * 2.0f, (r.bottom - r.top) + pad * 2.0f, (float)(rad + pad));
-        BYTE a = (BYTE)std::max(2, (strength * (5 - i)) / 12);
-        SolidBrush sb(Color(a, cr, cg, cb));
-        hg.FillPath(&sb, &gp);
-    }
-}
+static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad = -1, float gain = 1.0f);
 static HFONT gFontCode = NULL, gFontBold = NULL, gFontUI = NULL, gFontTiny = NULL;
 static void drawNotchedInput(HDC dc, const RECT &box, const wchar_t *label,
                              const std::wstring &val, bool focused, COLORREF bgFill, const ThemeColors &t)
 {
-    if (focused) drawHaloGlow(dc, box, dpx(7), t.accent, 34);
     roundFill(dc, box, dpx(7), bgFill, focused ? t.accent : t.border);
     SelectObject(dc, gFontUI);
     SIZE sz{};
@@ -808,6 +791,13 @@ static void drawNotchedInput(HDC dc, const RECT &box, const wchar_t *label,
     SetTextColor(dc, t.text);
     RECT tr{box.left + dpx(14), box.top + dpx(2), box.right - dpx(12), box.bottom};
     DrawTextW(dc, val.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX);
+    if (focused)
+    {
+        RECT lr{box.left + dpx(13), box.top - sz.cy / 2, box.left + dpx(15) + sz.cx, box.top + sz.cy / 2};
+        RECT vr{box.left + dpx(12), box.top + dpx(4), box.right - dpx(10), box.bottom - dpx(3)};
+        applyInkHalo(lr, bgFill, dpx(9), 0.85f);
+        applyInkHalo(vr, bgFill, dpx(9), 0.95f);
+    }
 }
 static int gCharW = 9, gLineH = 24, gTextPadY = 4;
 static int gCaretW = 2, gCaretH = 16, gCaretPadY = 4;
@@ -2345,6 +2335,66 @@ static void boxBlurRGB(const std::vector<float> &src, std::vector<float> &tmp, s
     }
 }
 
+// Blur only bright icon/text pixels inside seedRc over uniform bg (no outer box halo)
+static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
+{
+    if (!gSet.haloMode || !gBackBits || gBackW <= 0 || gBackH <= 0) return;
+    GdiFlush();
+    if (pad < 0) pad = dpx(11);
+    int sx0 = std::max(0, (int)seedRc.left), sy0 = std::max(0, (int)seedRc.top);
+    int sx1 = std::min(gBackW, (int)seedRc.right), sy1 = std::min(gBackH, (int)seedRc.bottom);
+    if (sx1 <= sx0 || sy1 <= sy0) return;
+    int px0 = std::max(0, sx0 - pad), py0 = std::max(0, sy0 - pad);
+    int px1 = std::min(gBackW, sx1 + pad), py1 = std::min(gBackH, sy1 + pad);
+    int pw = px1 - px0, ph = py1 - py0;
+    if (pw <= 1 || ph <= 1) return;
+
+    int br = GetRValue(bg), bgG = GetGValue(bg), bb = GetBValue(bg);
+    static std::vector<float> seed, tmp, in1, in2, out1, out2;
+    size_t cnt = (size_t)pw * ph * 3;
+    seed.assign(cnt, 0.0f); tmp.resize(cnt);
+    in1.resize(cnt); in2.resize(cnt); out1.resize(cnt); out2.resize(cnt);
+    for (int y = sy0; y < sy1; y++)
+    {
+        uint32_t *row = gBackBits + (size_t)y * gBackW;
+        size_t dy = (size_t)(y - py0) * pw;
+        for (int x = sx0; x < sx1; x++)
+        {
+            uint32_t px = row[x];
+            int dr = std::max(0, (int)((px >> 16) & 0xFF) - br);
+            int dg = std::max(0, (int)((px >> 8) & 0xFF) - bgG);
+            int db = std::max(0, (int)(px & 0xFF) - bb);
+            if (dr + dg + db < 24) continue;
+            size_t oi = (dy + (x - px0)) * 3;
+            seed[oi] = (float)dr; seed[oi + 1] = (float)dg; seed[oi + 2] = (float)db;
+        }
+    }
+    int r1 = std::max(1, dpx(2)), r2 = std::max(2, dpx(4));
+    boxBlurRGB(seed, tmp, in1, pw, ph, r1);
+    boxBlurRGB(in1, tmp, in2, pw, ph, r1);
+    boxBlurRGB(seed, tmp, out1, pw, ph, r2);
+    boxBlurRGB(out1, tmp, out2, pw, ph, r2);
+    float kIn = 0.34f * gain, kOut = 0.38f * gain;
+    for (int y = py0; y < py1; y++)
+    {
+        uint32_t *row = gBackBits + (size_t)y * gBackW;
+        size_t dy = (size_t)(y - py0) * pw;
+        for (int x = px0; x < px1; x++)
+        {
+            size_t oi = (dy + (x - px0)) * 3;
+            float gr = in2[oi] * kIn + out2[oi] * kOut;
+            float gg = in2[oi + 1] * kIn + out2[oi + 1] * kOut;
+            float gb = in2[oi + 2] * kIn + out2[oi + 2] * kOut;
+            if (gr < 0.6f && gg < 0.6f && gb < 0.6f) continue;
+            uint32_t px = row[x];
+            int r = std::min(255, (int)((px >> 16) & 0xFF) + (int)gr);
+            int g = std::min(255, (int)((px >> 8) & 0xFF) + (int)gg);
+            int b = std::min(255, (int)(px & 0xFF) + (int)gb);
+            row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+
 static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1, int y1, int codeX, const ThemeColors &t)
 {
     if (!bits) return;
@@ -2870,35 +2920,56 @@ static void paint(HDC hdc, int w, int h)
         {
             int bx = gExpHeadRect.right - dpx(8) - (3 - b) * bw;
             gExpBtns[b] = {bx, by, bx + bw - dpx(2), by + bh};
-            if (gExpBtnHover == b || (b == 2 && gExpPromptMode == 4))
+            bool hi = (gExpBtnHover == b || (b == 2 && gExpPromptMode == 4));
+            COLORREF bgCol = hi ? t.lineHl : t.bgWindow;
+            if (hi) roundFill(dc, gExpBtns[b], dpx(4), t.lineHl);
             {
-                drawHaloGlow(dc, gExpBtns[b], dpx(4), t.accent, 44);
-                roundFill(dc, gExpBtns[b], dpx(4), t.lineHl);
+                Graphics bg(dc); bg.SetSmoothingMode(SmoothingModeAntiAlias);
+                COLORREF ic = hi ? t.accent : t.muted;
+                Pen ip(Color(255, GetRValue(ic), GetGValue(ic), GetBValue(ic)), 1.3f);
+                ip.SetLineJoin(LineJoinRound);
+                ip.SetStartCap(LineCapRound);
+                ip.SetEndCap(LineCapRound);
+                SolidBrush bgKnock(Color(255, GetRValue(bgCol), GetGValue(bgCol), GetBValue(bgCol)));
+                float cx = (gExpBtns[b].left + gExpBtns[b].right) * 0.5f;
+                float cy = (gExpBtns[b].top + gExpBtns[b].bottom) * 0.5f;
+                float s = (float)dpx(15);
+                if (b == 0) // New File: folded-corner document + bottom-right badge plus
+                {
+                    float ox = cx - s * 0.05f;
+                    float l = ox - s * 0.36f, r = ox + s * 0.32f;
+                    float tp = cy - s * 0.44f, bt = cy + s * 0.42f, f = s * 0.24f;
+                    PointF doc[5] = {{l, tp}, {r - f, tp}, {r, tp + f}, {r, bt}, {l, bt}};
+                    bg.DrawPolygon(&ip, doc, 5);
+                    bg.DrawLine(&ip, r - f, tp, r - f, tp + f);
+                    bg.DrawLine(&ip, r - f, tp + f, r, tp + f);
+                    float px = r, py = bt - s * 0.04f, a = s * 0.19f, kr = a + 1.8f;
+                    bg.FillEllipse(&bgKnock, px - kr, py - kr, kr * 2.0f, kr * 2.0f);
+                    bg.DrawLine(&ip, px - a, py, px + a, py);
+                    bg.DrawLine(&ip, px, py - a, px, py + a);
+                }
+                else if (b == 1) // New Folder: tabbed folder + bottom-right badge plus
+                {
+                    float ox = cx - s * 0.04f;
+                    float l = ox - s * 0.44f, r = ox + s * 0.40f;
+                    float tp = cy - s * 0.32f, bt = cy + s * 0.36f;
+                    PointF fld[6] = {{l, tp}, {l + s * 0.32f, tp}, {l + s * 0.44f, tp + s * 0.14f},
+                                     {r, tp + s * 0.14f}, {r, bt}, {l, bt}};
+                    bg.DrawPolygon(&ip, fld, 6);
+                    float px = r - s * 0.02f, py = bt - s * 0.02f, a = s * 0.19f, kr = a + 1.8f;
+                    bg.FillEllipse(&bgKnock, px - kr, py - kr, kr * 2.0f, kr * 2.0f);
+                    bg.DrawLine(&ip, px - a, py, px + a, py);
+                    bg.DrawLine(&ip, px, py - a, px, py + a);
+                }
+                else // Find Files: matching round-cap magnifying glass
+                {
+                    float rad = s * 0.28f;
+                    float ocx = cx - s * 0.10f, ocy = cy - s * 0.10f;
+                    bg.DrawEllipse(&ip, ocx - rad, ocy - rad, rad * 2.0f, rad * 2.0f);
+                    bg.DrawLine(&ip, ocx + rad * 0.72f, ocy + rad * 0.72f, cx + s * 0.38f, cy + s * 0.38f);
+                }
             }
-            Graphics bg(dc); bg.SetSmoothingMode(SmoothingModeAntiAlias);
-            COLORREF ic = (gExpBtnHover == b || (b == 2 && gExpPromptMode == 4)) ? t.accent : t.muted;
-            Pen ip(Color(255, GetRValue(ic), GetGValue(ic), GetBValue(ic)), 1.25f);
-            float cx = (gExpBtns[b].left + gExpBtns[b].right) * 0.5f, cy = (gExpBtns[b].top + gExpBtns[b].bottom) * 0.5f;
-            float u = (float)dpx(5);
-            if (b == 0) // New File
-            {
-                bg.DrawRectangle(&ip, cx - u * 0.7f, cy - u, u * 1.4f, u * 2.0f);
-                bg.DrawLine(&ip, cx, cy - u * 0.3f, cx, cy + u * 0.5f);
-                bg.DrawLine(&ip, cx - u * 0.4f, cy + u * 0.1f, cx + u * 0.4f, cy + u * 0.1f);
-            }
-            else if (b == 1) // New Folder
-            {
-                PointF f[6] = {{cx - u, cy - u * 0.6f}, {cx - u * 0.1f, cy - u * 0.6f}, {cx + u * 0.2f, cy - u * 0.3f},
-                               {cx + u, cy - u * 0.3f}, {cx + u, cy + u * 0.8f}, {cx - u, cy + u * 0.8f}};
-                bg.DrawPolygon(&ip, f, 6);
-                bg.DrawLine(&ip, cx, cy, cx, cy + u * 0.55f);
-                bg.DrawLine(&ip, cx - u * 0.28f, cy + u * 0.28f, cx + u * 0.28f, cy + u * 0.28f);
-            }
-            else // Find Files
-            {
-                bg.DrawEllipse(&ip, cx - u * 0.85f, cy - u * 0.85f, u * 1.35f, u * 1.35f);
-                bg.DrawLine(&ip, cx + u * 0.3f, cy + u * 0.3f, cx + u * 0.95f, cy + u * 0.95f);
-            }
+            if (hi) applyInkHalo(gExpBtns[b], bgCol, dpx(11), 1.15f);
         }
         RECT htr{gExpHeadRect.left + dpx(14), gExpHeadRect.top, gExpBtns[0].left - dpx(6), gExpHeadRect.bottom};
         DrawTextW(dc, L"EXPLORER", -1, &htr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -2930,11 +3001,11 @@ static void paint(HDC hdc, int w, int h)
             int ry = y0 + i * rowH;
             bool isCur = !en.dir && !ed.path.empty() && _wcsicmp(en.path.c_str(), ed.path.c_str()) == 0;
             bool isSel = (gExpPromptMode != 4 && idx == gExpSelIdx);
+            COLORREF rowBg = (isCur || isSel) ? t.selBg : (idx == gExpHover ? t.lineHl : t.bgWindow);
             if (isCur || isSel || idx == gExpHover)
             {
                 RECT rr{gExpRect.left + (gSet.expSide == 1 ? 1 : 0), ry, gExpRect.right - (gSet.expSide == 0 ? 1 : 0), ry + rowH};
-                if (idx == gExpHover) drawHaloGlow(dc, rr, dpx(3), t.accent, 30);
-                HBRUSH rb = CreateSolidBrush((isCur || isSel) ? t.selBg : t.lineHl);
+                HBRUSH rb = CreateSolidBrush(rowBg);
                 FillRect(dc, &rr, rb);
                 DeleteObject(rb);
             }
@@ -2954,6 +3025,11 @@ static void paint(HDC hdc, int w, int h)
             SetTextColor(dc, (isCur || isSel) ? RGB(255, 255, 255) : (en.dir ? t.accent : t.text));
             RECT tr{ix + dpx(7) + isz + dpx(6), ry, gExpRect.right - dpx(10), ry + rowH};
             DrawTextW(dc, en.name.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            if (idx == gExpHover)
+            {
+                RECT inkRc{ix - dpx(6), ry + 1, gExpRect.right - dpx(10), ry + rowH - 1};
+                applyInkHalo(inkRc, rowBg, dpx(10), 1.3f);
+            }
         }
         // Explorer sleek monochrome scrollbar
         if ((int)list.size() > vis)
@@ -3009,21 +3085,24 @@ static void paint(HDC hdc, int w, int h)
             bool act = (gSecTab == ti);
             SetTextColor(dc, (act || gSecHover == ti) ? t.text : t.muted);
             DrawTextW(dc, tabs[ti], -1, &gSecTabRc[ti], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (act || gSecHover == ti)
+            {
+                RECT sr{gSecTabRc[ti].left + dpx(2), gSecTabRc[ti].top + dpx(2), gSecTabRc[ti].right - dpx(2), gSecTabRc[ti].bottom - dpx(3)};
+                applyInkHalo(sr, t.bgWindow, dpx(10), 1.35f);
+            }
             if (act)
             {
                 HBRUSH ub = CreateSolidBrush(t.accent);
                 RECT ur{gSecTabRc[ti].left + dpx(4), gSecHeadRect.bottom - dpx(2), gSecTabRc[ti].right - dpx(4), gSecHeadRect.bottom};
-                drawHaloGlow(dc, ur, dpx(2), t.accent, 42);
                 FillRect(dc, &ur, ub); DeleteObject(ub);
+                applyInkHalo(ur, t.bgWindow, dpx(8), 0.7f);
             }
-            else if (gSecHover == ti)
-                drawHaloGlow(dc, gSecTabRc[ti], dpx(4), t.accent, 28);
             tx = gSecTabRc[ti].right + dpx(6);
         }
         int cs = dpx(22);
         gSecCloseRc = {gSecHeadRect.right - dpx(8) - cs, (gSecHeadRect.top + gSecHeadRect.bottom - cs) / 2,
                        gSecHeadRect.right - dpx(8), (gSecHeadRect.top + gSecHeadRect.bottom + cs) / 2};
-        if (gSecHover == 2) { drawHaloGlow(dc, gSecCloseRc, dpx(4), t.accent, 44); roundFill(dc, gSecCloseRc, dpx(4), t.lineHl); }
+        if (gSecHover == 2) roundFill(dc, gSecCloseRc, dpx(4), t.lineHl);
         {
             HPEN xp = CreatePen(PS_SOLID, 1, gSecHover == 2 ? t.accent : t.muted);
             HGDIOBJ oxp = SelectObject(dc, xp);
@@ -3032,6 +3111,7 @@ static void paint(HDC hdc, int w, int h)
             MoveToEx(dc, cx + r, cy - r, NULL); LineTo(dc, cx - r - 1, cy + r + 1);
             SelectObject(dc, oxp); DeleteObject(xp);
         }
+        if (gSecHover == 2) applyInkHalo(gSecCloseRc, t.lineHl, dpx(11), 1.45f);
 
         // Console body
         int bodyTop = gSecHeadRect.bottom + dpx(6);
@@ -3153,10 +3233,14 @@ static void paint(HDC hdc, int w, int h)
             COLORREF fill = active ? (gSetHover == id ? RGB(255, 255, 255) : t.accent)
                                    : (gSetHover == id ? t.lineHl : t.bgEditor);
             COLORREF brd = active ? fill : t.border;
-            if (gSetHover == id) drawHaloGlow(dc, br, dpx(6), t.accent, 46);
             roundFill(dc, br, dpx(6), fill, brd);
             SetTextColor(dc, active ? t.bgEditor : t.text);
             DrawTextW(dc, btnTxt, -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (!active && gSetHover == id)
+            {
+                RECT sr{br.left + dpx(4), br.top + dpx(3), br.right - dpx(4), br.bottom - dpx(3)};
+                applyInkHalo(sr, fill, dpx(9), 1.35f);
+            }
             gSetHits.push_back({br, id});
             ry += rh;
         };
@@ -3179,8 +3263,8 @@ static void paint(HDC hdc, int w, int h)
                 sg.FillPath(&bg, &gp);
                 sg.SetClip(&gp);
                 SolidBrush hv(Color(38, 255, 255, 255));
-                if (gSetHover == idMinus) { drawHaloGlow(dc, bm, dpx(4), t.accent, 42); sg.FillRectangle(&hv, bm.left, bm.top, bm.right - bm.left, bh); }
-                if (gSetHover == idPlus)  { drawHaloGlow(dc, bp, dpx(4), t.accent, 42); sg.FillRectangle(&hv, bp.left, bp.top, bp.right - bp.left, bh); }
+                if (gSetHover == idMinus) sg.FillRectangle(&hv, bm.left, bm.top, bm.right - bm.left, bh);
+                if (gSetHover == idPlus)  sg.FillRectangle(&hv, bp.left, bp.top, bp.right - bp.left, bh);
                 sg.ResetClip();
                 Pen bd(Color(255, GetRValue(t.border), GetGValue(t.border), GetBValue(t.border)), 1.0f);
                 sg.DrawPath(&bd, &gp);
@@ -3192,6 +3276,15 @@ static void paint(HDC hdc, int w, int h)
                 sg.DrawLine(&ic, mcx - arm, cy, mcx + arm, cy);
                 sg.DrawLine(&ic, pcx - arm, cy, pcx + arm, cy);
                 sg.DrawLine(&ic, pcx, cy - arm, pcx, cy + arm);
+            }
+            if (gSetHover == idMinus || gSetHover == idPlus)
+            {
+                const RECT &hr = (gSetHover == idMinus) ? bm : bp;
+                RECT sr{hr.left + dpx(3), hr.top + dpx(3), hr.right - dpx(3), hr.bottom - dpx(3)};
+                COLORREF hvBg = RGB(GetRValue(t.bgEditor) + (255 - GetRValue(t.bgEditor)) * 38 / 255,
+                                    GetGValue(t.bgEditor) + (255 - GetGValue(t.bgEditor)) * 38 / 255,
+                                    GetBValue(t.bgEditor) + (255 - GetBValue(t.bgEditor)) * 38 / 255);
+                applyInkHalo(sr, hvBg, dpx(9), 1.45f);
             }
             SetTextColor(dc, t.text);
             RECT bv{box.left + dpx(10), box.top, split1 - dpx(4), box.bottom};
@@ -3214,17 +3307,21 @@ static void paint(HDC hdc, int w, int h)
                 RECT sr{sx, track.top + dpx(3), (ti == 3) ? (track.right - dpx(3)) : (sx + segW), track.bottom - dpx(3)};
                 if (gThemeIdx == ti)
                 {
-                    drawHaloGlow(dc, sr, dpx(6), t.accent, 34);
                     drawShadow(dc, sr, dpx(6));
                     roundFill(dc, sr, dpx(6), t.accent);
                     SetTextColor(dc, t.bgEditor);
                 }
                 else
                 {
-                    if (gSetHover == 20 + ti) { drawHaloGlow(dc, sr, dpx(6), t.accent, 36); roundFill(dc, sr, dpx(6), t.lineHl); }
+                    if (gSetHover == 20 + ti) roundFill(dc, sr, dpx(6), t.lineHl);
                     SetTextColor(dc, gSetHover == 20 + ti ? t.text : t.muted);
                 }
                 DrawTextW(dc, THEMES[ti].name, -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                if (gThemeIdx != ti && gSetHover == 20 + ti)
+                {
+                    RECT tr2{sr.left + dpx(4), sr.top + dpx(2), sr.right - dpx(4), sr.bottom - dpx(2)};
+                    applyInkHalo(tr2, t.lineHl, dpx(9), 1.35f);
+                }
                 gSetHits.push_back({sr, 20 + ti});
             }
             ry += rh;
@@ -3263,13 +3360,15 @@ static void paint(HDC hdc, int w, int h)
         static const wchar_t *mNames[3] = {L"File", L"Edit", L"View"};
         for (int i = 0; i < 3; i++)
         {
-            if (gTopHover == 5 + i || gMenuOpen == i)
-            {
-                drawHaloGlow(dc, gTopBtns[5 + i], dpx(5), t.accent, 42);
-                roundFill(dc, gTopBtns[5 + i], dpx(5), t.lineHl);
-            }
-            SetTextColor(dc, (gTopHover == 5 + i || gMenuOpen == i) ? t.text : t.muted);
+            bool hi = (gTopHover == 5 + i || gMenuOpen == i);
+            if (hi) roundFill(dc, gTopBtns[5 + i], dpx(5), t.lineHl);
+            SetTextColor(dc, hi ? t.text : t.muted);
             DrawTextW(dc, mNames[i], -1, &gTopBtns[5 + i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (hi)
+            {
+                RECT sr{gTopBtns[5 + i].left + dpx(2), gTopBtns[5 + i].top + dpx(2), gTopBtns[5 + i].right - dpx(2), gTopBtns[5 + i].bottom - dpx(2)};
+                applyInkHalo(sr, t.lineHl, dpx(11), 1.35f);
+            }
         }
 
         // Centered file title + dirty dot
@@ -3279,9 +3378,11 @@ static void paint(HDC hdc, int w, int h)
         if (trc.right > trc.left + dpx(40))
             DrawTextW(dc, title.c_str(), -1, &trc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-        // Run & Settings buttons (subtle rounded hover + selective Halo Glow)
-        if (gTopHover == 4 || gRunning) { drawHaloGlow(dc, gTopBtns[4], dpx(5), t.accent, 48); if (gTopHover == 4) roundFill(dc, gTopBtns[4], dpx(5), t.lineHl); }
-        if (gTopHover == 3 || gSettingsOpen) { drawHaloGlow(dc, gTopBtns[3], dpx(5), t.accent, 46); if (gTopHover == 3) roundFill(dc, gTopBtns[3], dpx(5), t.lineHl); }
+        // Run & Settings buttons (flat hover fill; Halo Glow applies to icon strokes only)
+        if (gTopHover == 4) roundFill(dc, gTopBtns[4], dpx(5), t.lineHl);
+        if (gTopHover == 3) roundFill(dc, gTopBtns[3], dpx(5), t.lineHl);
+        COLORREF runBg = (gTopHover == 4) ? t.lineHl : t.bgWindow;
+        COLORREF gearBg = (gTopHover == 3) ? t.lineHl : t.bgWindow;
         {
             Graphics tg(dc);
             tg.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -3303,13 +3404,15 @@ static void paint(HDC hdc, int w, int h)
                 tg.DrawLine(&gp, gx + cosf(ang) * rIn, gy + sinf(ang) * rIn,
                                  gx + cosf(ang) * rOut, gy + sinf(ang) * rOut);
             }
-            SolidBrush bgHole(Color(255, GetRValue(t.bgWindow), GetGValue(t.bgWindow), GetBValue(t.bgWindow)));
+            SolidBrush bgHole(Color(255, GetRValue(gearBg), GetGValue(gearBg), GetBValue(gearBg)));
             tg.FillEllipse(&bgHole, (float)gx - rRing, (float)gy - rRing, rRing * 2.0f, rRing * 2.0f);
             tg.DrawEllipse(&gp, (float)gx - rRing, (float)gy - rRing, rRing * 2.0f, rRing * 2.0f);
             float rCore = (float)dpx(2.0f);
             tg.FillEllipse(&bgHole, (float)gx - rCore, (float)gy - rCore, rCore * 2.0f, rCore * 2.0f);
             tg.DrawEllipse(&gp, (float)gx - rCore, (float)gy - rCore, rCore * 2.0f, rCore * 2.0f);
         }
+        if (gTopHover == 4 || gRunning) applyInkHalo(gTopBtns[4], runBg, dpx(12), 0.85f);
+        if (gTopHover == 3 || gSettingsOpen) applyInkHalo(gTopBtns[3], gearBg, dpx(12), 1.45f);
 
         // Window controls: [min][max/restore][close]
         bool activeWin = (GetForegroundWindow() == hMain);
@@ -3318,7 +3421,6 @@ static void paint(HDC hdc, int w, int h)
             const RECT &rb = gTopBtns[i];
             if (gTopHover == i)
             {
-                drawHaloGlow(dc, rb, dpx(3), t.accent, 42);
                 HBRUSH hb = CreateSolidBrush(t.lineHl);
                 FillRect(dc, &rb, hb);
                 DeleteObject(hb);
@@ -3335,6 +3437,11 @@ static void paint(HDC hdc, int w, int h)
             }
             else { MoveToEx(dc, cx - g2, cy - g2, NULL); LineTo(dc, cx + g2 + 1, cy + g2 + 1); MoveToEx(dc, cx + g2, cy - g2, NULL); LineTo(dc, cx - g2 - 1, cy + g2 + 1); }
             SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(wp);
+            if (gTopHover == i)
+            {
+                RECT sr{rb.left + 1, rb.top + 1, rb.right - 1, rb.bottom - 1};
+                applyInkHalo(sr, t.lineHl, dpx(12), 1.45f);
+            }
         }
 
         // Crisp 1px separator between topbar and editor
@@ -3362,11 +3469,7 @@ static void paint(HDC hdc, int w, int h)
             for (int i = 0; i < cnt; i++)
             {
                 RECT ir{mx + dpx(6), my + dpx(4) + i * rh, mx + mw - dpx(6), my + dpx(4) + (i + 1) * rh};
-                if (gMenuHover == i)
-                {
-                    drawHaloGlow(dc, ir, dpx(4), t.accent, 34);
-                    roundFill(dc, ir, dpx(4), t.selBg);
-                }
+                if (gMenuHover == i) roundFill(dc, ir, dpx(4), t.selBg);
                 RECT itr{ir.left + dpx(8), ir.top, ir.right - dpx(8), ir.bottom};
                 SetTextColor(dc, gMenuHover == i ? RGB(255, 255, 255) : t.text);
                 DrawTextW(dc, items[i].label, -1, &itr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -3375,6 +3478,7 @@ static void paint(HDC hdc, int w, int h)
                     SetTextColor(dc, gMenuHover == i ? RGB(230, 230, 230) : t.muted);
                     DrawTextW(dc, items[i].key, -1, &itr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
                 }
+                if (gMenuHover == i) applyInkHalo(itr, t.selBg, dpx(10), 1.35f);
                 gMenuHits.push_back({ir, gMenuOpen * 10 + i});
             }
         }
@@ -3418,7 +3522,7 @@ static void paint(HDC hdc, int w, int h)
         for (int i = 0; i < cnt; i++)
         {
             RECT ir{mx + dpx(6), my + dpx(4) + i * rh, mx + mw - dpx(6), my + dpx(4) + (i + 1) * rh};
-            if (gCtxHover == i) { drawHaloGlow(dc, ir, dpx(4), t.accent, 34); roundFill(dc, ir, dpx(4), t.selBg); }
+            if (gCtxHover == i) roundFill(dc, ir, dpx(4), t.selBg);
             RECT itr{ir.left + dpx(8), ir.top, ir.right - dpx(8), ir.bottom};
             SetTextColor(dc, gCtxHover == i ? RGB(255, 255, 255) : t.text);
             DrawTextW(dc, items[i].label, -1, &itr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -3428,6 +3532,7 @@ static void paint(HDC hdc, int w, int h)
                 SetTextColor(dc, gCtxHover == i ? RGB(225, 225, 225) : t.muted);
                 DrawTextW(dc, rk, -1, &itr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             }
+            if (gCtxHover == i) applyInkHalo(itr, t.selBg, dpx(10), 1.35f);
             gCtxHits.push_back({ir, items[i].id});
         }
     }

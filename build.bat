@@ -5,9 +5,9 @@ cd /d "%~dp0"
 rem ============================================================
 rem  CatPP build script
 rem
-rem    build.bat         compile main.cpp -> CatPP.exe
+rem    build.bat         compile main.cpp -> release\CatPP.exe
 rem    build.bat res     rebuild app.o only (windres from app.rc)
-rem    build.bat release build and stage portable release\ folder
+rem    build.bat release build release\CatPP.exe and stage ftlc.exe + LICENSE
 rem
 rem  Compiler path is read from gpp_path.txt, then
 rem  CatPP_gpp_path.txt, then defaults to C:\msys64\mingw64\bin
@@ -15,7 +15,8 @@ rem ============================================================
 
 set "MODE=%~1"
 set "SRC=main.cpp"
-set "OUT=CatPP.exe"
+set "OUTNAME=CatPP.exe"
+set "OUT=release\%OUTNAME%"
 
 if /i "%MODE%"=="res" goto :res
 if /i "%MODE%"=="release" goto :release
@@ -36,6 +37,8 @@ if not exist "app.o" (
   call :res || exit /b 1
 )
 
+if not exist "release" mkdir "release"
+
 echo [build] compiling %SRC% -^> %OUT% ...
 "%GPP%" -std=c++17 -O2 -municode -mwindows -static -static-libgcc -static-libstdc++ %SRC% app.o -lgdiplus -lwinmm -ldwmapi -lole32 -luuid -o "%OUT%.new"
 if errorlevel 1 (
@@ -50,7 +53,7 @@ move /y "%OUT%.new" "%OUT%" >nul 2>&1
 if errorlevel 1 (
   echo [build] %OUT% is locked, probably still running - renaming old exe aside...
   if exist "%OUT%.old" del /f /q "%OUT%.old" >nul 2>&1
-  ren "%OUT%" "%OUT%.old" >nul 2>&1
+  ren "%OUT%" "%OUTNAME%.old" >nul 2>&1
   if errorlevel 1 (
     echo [build] could not replace %OUT%. Close CatPP and run this script again.
     del /q "%OUT%.new" >nul 2>&1
@@ -69,7 +72,6 @@ exit /b 0
 :release
 call "%~f0" || exit /b 1
 if not exist "release" mkdir "release"
-copy /y "%OUT%" "release\%OUT%" >nul || exit /b 1
 if exist "ftlc.exe" copy /y "ftlc.exe" "release\ftlc.exe" >nul || exit /b 1
 if exist "LICENSE" copy /y "LICENSE" "release\LICENSE" >nul || exit /b 1
 echo [build] staged portable release\

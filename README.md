@@ -71,7 +71,7 @@ cd CatPP
 build.bat release
 ```
 
-`build.bat release` builds `CatPP.exe` and stages the portable `release\` folder (`CatPP.exe`, `ftlc.exe`, `LICENSE`, and `install.bat`).
+`build.bat` builds directly to `release\CatPP.exe`. `build.bat release` also copies `ftlc.exe` and `LICENSE` into `release\`.
 
 > **Note:** `ftlc.exe` is only used by CatPP at runtime to compile your C/C++ programs (MinGW `g++.exe` also works as a fallback in **Settings -> Compiler**). `build.bat` itself uses MinGW-w64.
 
