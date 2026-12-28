@@ -21,16 +21,17 @@ Grab the latest portable release from [Releases](https://github.com/ARUEXP/CatPP
 - **Single-Canvas Editor:** Line numbers, code, selection, matching brackets, indent guides, and scrollbars render on one unified Win32 DIB surface with DWM drop shadow and a flush 1px border (borderless when maximized).
 - **Smooth Motion:** Hyprland/Neovide-style elastic smear caret, smooth scrolling, font-proportional metrics (`lineHeightPct` `150%`–`200%`, default `165%`), and word wrap enabled by default.
 - **Monochrome UI + 4 Themes:** Monochrome chrome with a 4-segment pill switcher for **AMOLED**, **One Dark**, **Dark Modern** (default), and **Halo**.
-- **Halo Glow (Optional):** Toggleable in `Settings` (off by default). Adds soft two-pass halation glow around syntax-highlighted code (spilling across line numbers, keeping comments matte), cached tileable film grain, and subtle ink-only glow on hovered/active UI icons and text (no box glow).
+- **Halo Glow (Optional):** Toggleable in `Settings` (off by default). Adds soft quarter-res bilinear halation glow around syntax-highlighted code (fixed at `50%`, spilling across line numbers, keeping comments matte), an adjustable `UI Glow` slider (`0%`–`200%`) for subtle ink-only glow on hovered/active UI icons and text (no box glow), and an independent `Film Noise` toggle.
 - **Syntax Highlighting & Previews:**
   - C / C++ / GLSL / HLSL, Python (`.py`), Batch (`.bat`, `.cmd`), PowerShell (`.ps1`), and Markdown (`.md`).
   - Inline image preview for `.ico`, `.png`, `.jpg`/`.jpeg`, `.bmp`, and `.gif`.
   - Fast guard for binary files and large files (`> 8 MB`).
 - **Flowcharts (`.flc1`, `.flc2`, `.flc3`):** Built-in themed `Canvas | Source` viewer with auto-fit zoom, drag-to-pan, and wheel zoom — `.flc1` (process flow), `.flc2` (mind map), and `.flc3` (decision flowchart). Works with Halo Glow.
-- **Explorer & RustyFiles Integration:**
-  - Monochrome file-type icons, drag-to-dock left/right, right-click context menus (editor & Explorer), and crisp round-cap header icons for **New File**, **New Folder**, and **Find Files**.
+- **Instant File/Folder Picker & Explorer:**
+  - Built-in monochrome **Open File** (`Ctrl+O`) / **Open Folder** (`Ctrl+Shift+O`) modal with full quick-jump folder names (`Home`, `Documents`, `Downloads`, `Desktop`, drives), clickable Explorer-style breadcrumb `Path` bar (pointer cursor on hover, blinking caret on edit), and an **Open System Explorer** fallback to COM `IFileOpenDialog` / `IFileSaveDialog` (RustyFiles-compatible).
+  - Monochrome file-type icons, smooth sliding hover pills, drag-to-dock left/right, right-click context menus (editor & Explorer), and crisp round-cap header icons for **New File**, **New Folder**, and **Find Files**.
   - Clicking outside the inline **New file** / **New folder** / **Rename** input cancels it.
-  - Uses COM `IFileOpenDialog` / `IFileSaveDialog` so custom shell dialog hooks like RustyFiles work natively.
+- **Fast & Lean:** Editor surface caching, caret-only dirty-rect idle repaints (~1% CPU with Halo Glow + smooth breathing caret), stock `DC_BRUSH`/`DC_PEN` rendering, fixed-point integer halo upsampling, and `-O3` dead-section stripping (~2.7 MB standalone binary).
 - **Compiler & Secondary Panel (`OUTPUT` + `TERMINAL`):**
   - `Ctrl+R` or `▶` compiles and runs with bundled `ftlc.exe` (or MinGW `g++.exe` fallback configured in `Settings -> Compiler`, relative paths supported).
   - Live `TERMINAL` tab (`pwsh.exe` → `powershell.exe` → `%ComSpec%`), interactive stdin, resizable, and drag-to-dock to Bottom, Top, Left, or Right.

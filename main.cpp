@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cwctype>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -230,6 +231,8 @@ struct Settings
     bool bracketMatch = true;
     bool wordWrap = true;
     bool haloMode = false;
+    bool haloNoise = false;
+    int haloUiPct = 100;    // 0..200
     int expSide = 0;        // 0=left, 1=right
     int expW = 240;         // logical px
     int secDock = 0;        // 0=bottom, 1=top, 2=left, 3=right
@@ -245,6 +248,56 @@ static RECT gShortcutsRc{};
 static bool gCompEditing = false;
 static std::wstring gCompEditBuf;
 static int gSetHover = -1;
+static int gSetSliderDrag = 0; // 0=none, 31=ui glow
+static RECT gSliderRc[1]{};
+struct SlideBox { float x = 0, y = 0, w = 0, h = 0, r = 0, a = 0; bool init = false; };
+static SlideBox gTopLSlide, gTopRSlide, gExpSlide;
+// Instant built-in Open File / Open Folder modal (< 5 ms; Open System Explorer falls back to RustyFiles/Explorer)
+struct PickEntry { std::wstring name, path; bool dir = false; };
+static bool gPickOpen = false, gPickFolder = false, gPickPathEdit = false;
+static std::wstring gPickDir, gPickPathBuf;
+static std::vector<PickEntry> gPickList;
+static int gPickScroll = 0, gPickSel = 0, gPickHover = -1, gPickBtnHover = -1;
+static DWORD gPickLastClickTick = 0;
+static int gPickLastClickIdx = -1;
+static bool gPickLastCaret = false;
+static double gPickCaretT0 = 0.0;
+static bool gCaretBlinkOn = true;
+static double gLastBreathePaint = 0.0;
+static uint64_t gEdVer = 1;
+static HDC gEdCacheDC = NULL;
+static HBITMAP gEdCacheBmp = NULL;
+static int gEdCacheW = 0, gEdCacheH = 0;
+static HRGN gRowClipRgn = NULL;
+struct EdCacheKey
+{
+    int w = 0, h = 0, el = 0, et = 0, er = 0, eb = 0, dpi = 0, theme = 0, fontPt = 0, lhPct = 0, tabSz = 0;
+    int scrollY = 0, scrollX = 0, curR = 0, curC = 0, ancR = 0, ancC = 0, flcType = 0;
+    long long fsz = 0;
+    uint64_t ver = 0;
+    bool wordWrap = false, lineHl = false, indentGuides = false, bracketMatch = false;
+    bool haloMode = false, haloNoise = false, isBin = false, isImg = false, flcSrc = false, findOpen = false;
+    void *prevImg = NULL;
+    int panX = 0, panY = 0, zoomI = 0;
+    std::wstring path, findQ;
+    bool operator==(const EdCacheKey &o) const
+    {
+        return w == o.w && h == o.h && el == o.el && et == o.et && er == o.er && eb == o.eb &&
+               dpi == o.dpi && theme == o.theme && fontPt == o.fontPt && lhPct == o.lhPct && tabSz == o.tabSz &&
+               scrollY == o.scrollY && scrollX == o.scrollX && curR == o.curR && curC == o.curC &&
+               ancR == o.ancR && ancC == o.ancC && flcType == o.flcType && fsz == o.fsz && ver == o.ver &&
+               wordWrap == o.wordWrap && lineHl == o.lineHl && indentGuides == o.indentGuides &&
+               bracketMatch == o.bracketMatch && haloMode == o.haloMode && haloNoise == o.haloNoise &&
+               isBin == o.isBin && isImg == o.isImg && flcSrc == o.flcSrc && findOpen == o.findOpen &&
+               prevImg == o.prevImg && panX == o.panX && panY == o.panY && zoomI == o.zoomI &&
+               path == o.path && findQ == o.findQ;
+    }
+};
+static EdCacheKey gEdCacheKey;
+static bool gEdCacheValid = false;
+static RECT gPickRc{}, gPickListRc{}, gPickPathRc{};
+static std::vector<std::pair<RECT, int>> gPickHits; // 1=Open, 2=Cancel, 3=Open System Explorer, 100+i=quick, 200+i=breadcrumb
+static std::vector<std::wstring> gPickQuickPaths, gPickCrumbPaths;
 static int gMenuHover = -1;
 static int gTopHover = -1; // 0=min, 1=max, 2=close, 3=settings, 4=run, 5..7=menus
 static int gMenuOpen = -1; // -1=none, 0=File, 1=Edit, 2=View
@@ -486,8 +539,8 @@ static void loadDirChildren(std::vector<ExpEntry> &out, const std::wstring &dir,
     auto cmp = [](const ExpEntry &a, const ExpEntry &b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; };
     std::sort(dirs.begin(), dirs.end(), cmp);
     std::sort(files.begin(), files.end(), cmp);
-    for (auto &d : dirs) out.push_back(d);
-    for (auto &f : files) out.push_back(f);
+    for (auto &d : dirs) out.push_back(std::move(d));
+    for (auto &f : files) out.push_back(std::move(f));
 }
 static void openFolderRoot(const std::wstring &dir)
 {
@@ -496,6 +549,8 @@ static void openFolderRoot(const std::wstring &dir)
     gExpOpen = true;
     gExpScroll = 0;
     gExpSelIdx = -1;
+    gExpHover = -1;
+    gExpSlide = {};
     gExpPromptMode = 0;
     gExpSearchRes.clear();
     gExpFlat.clear();
@@ -604,7 +659,7 @@ static std::wstring pickShellPath(bool save, bool folder)
     if (FAILED(hr) || !dlg) return L"";
     DWORD opts = 0;
     dlg->GetOptions(&opts);
-    opts |= FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
+    opts |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT | (folder ? FOS_PICKFOLDERS : (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
     dlg->SetOptions(opts);
     dlg->SetTitle(folder ? L"Open Folder" : (save ? L"Save File" : L"Open File"));
     if (!folder)
@@ -634,12 +689,10 @@ static std::wstring pickShellPath(bool save, bool folder)
     dlg->Release();
     return res;
 }
+static void openPicker(bool folder);
 static void openFolderDialog()
 {
-    std::wstring p = pickShellPath(false, true);
-    if (p.empty()) return;
-    openFolderRoot(p);
-    InvalidateRect(hMain, NULL, FALSE);
+    openPicker(true);
 }
 
 static std::wstring settingsPath()
@@ -690,6 +743,8 @@ static void saveSettings()
         << "bracketMatch=" << (gSet.bracketMatch ? 1 : 0) << "\n"
         << "wordWrap=" << (gSet.wordWrap ? 1 : 0) << "\n"
         << "haloMode=" << (gSet.haloMode ? 1 : 0) << "\n"
+        << "haloNoise=" << (gSet.haloNoise ? 1 : 0) << "\n"
+        << "haloUiPct=" << gSet.haloUiPct << "\n"
         << "expSide=" << gSet.expSide << "\n"
         << "expW=" << gSet.expW << "\n"
         << "secDock=" << gSet.secDock << "\n"
@@ -722,6 +777,8 @@ static void loadSettings()
         else if (k == "bracketMatch") gSet.bracketMatch = (iv != 0);
         else if (k == "wordWrap") gSet.wordWrap = (iv != 0);
         else if (k == "haloMode") gSet.haloMode = (iv != 0);
+        else if (k == "haloNoise") gSet.haloNoise = (iv != 0);
+        else if (k == "haloUiPct" && iv >= 0 && iv <= 200) gSet.haloUiPct = iv;
         else if (k == "expSide" && (iv == 0 || iv == 1)) gSet.expSide = iv;
         else if (k == "expW" && iv >= 140 && iv <= 480) gSet.expW = iv;
         else if (k == "secDock" && iv >= 0 && iv <= 3) gSet.secDock = iv;
@@ -739,14 +796,19 @@ static void loadSettings()
     gFontPt = gSet.fontPt;
 }
 
+static inline void fillRectFast(HDC dc, const RECT &r, COLORREF fill)
+{
+    SetDCBrushColor(dc, fill);
+    FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
+}
 static void roundFill(HDC dc, const RECT &r, int rad, COLORREF fill, COLORREF border = CLR_INVALID)
 {
-    HBRUSH br = CreateSolidBrush(fill);
-    HPEN pen = CreatePen(PS_SOLID, 1, border == CLR_INVALID ? fill : border);
-    HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, pen);
+    SetDCBrushColor(dc, fill);
+    SetDCPenColor(dc, border == CLR_INVALID ? fill : border);
+    HGDIOBJ ob = SelectObject(dc, GetStockObject(DC_BRUSH));
+    HGDIOBJ op = SelectObject(dc, GetStockObject(DC_PEN));
     RoundRect(dc, r.left, r.top, r.right, r.bottom, rad * 2, rad * 2);
     SelectObject(dc, ob); SelectObject(dc, op);
-    DeleteObject(br); DeleteObject(pen);
 }
 static void addRoundRectPath(GraphicsPath &gp, float x, float y, float w, float h, float rad)
 {
@@ -761,14 +823,17 @@ static void drawShadow(HDC dc, const RECT &r, int rad)
 {
     Graphics sg(dc);
     sg.SetSmoothingMode(SmoothingModeAntiAlias);
+    SolidBrush sb(Color(16, 0, 0, 0));
+    GraphicsPath gp;
+    float rw = (float)(r.right - r.left), rh = (float)(r.bottom - r.top);
     for (int i = 5; i >= 1; i--)
     {
         float pad = (float)dpx(i * 2);
         float oy = (float)dpx(i);
-        GraphicsPath gp;
+        gp.Reset();
         addRoundRectPath(gp, r.left - pad * 0.55f, r.top - pad * 0.3f + oy,
-                         (r.right - r.left) + pad * 1.1f, (r.bottom - r.top) + pad * 0.9f, (float)(rad + dpx(i)));
-        SolidBrush sb(Color((BYTE)(18 - i * 2), 0, 0, 0));
+                         rw + pad * 1.1f, rh + pad * 0.9f, (float)(rad + dpx(i)));
+        sb.SetColor(Color((BYTE)(18 - i * 2), 0, 0, 0));
         sg.FillPath(&sb, &gp);
     }
 }
@@ -780,14 +845,13 @@ static void drawNotchedInput(HDC dc, const RECT &box, const wchar_t *label,
     roundFill(dc, box, dpx(7), bgFill, focused ? t.accent : t.border);
     SelectObject(dc, gFontUI);
     SIZE sz{};
-    GetTextExtentPoint32W(dc, label, (int)wcslen(label), &sz);
+    int lblLen = (int)wcslen(label);
+    GetTextExtentPoint32W(dc, label, lblLen, &sz);
     RECT notch{box.left + dpx(10), box.top - dpx(3), box.left + dpx(10) + sz.cx + dpx(8), box.top + dpx(4)};
-    HBRUSH nb = CreateSolidBrush(bgFill);
-    FillRect(dc, &notch, nb);
-    DeleteObject(nb);
+    fillRectFast(dc, notch, bgFill);
     SetTextAlign(dc, TA_LEFT | TA_TOP);
     SetTextColor(dc, focused ? t.text : t.muted);
-    TextOutW(dc, box.left + dpx(14), box.top - sz.cy / 2, label, (int)wcslen(label));
+    TextOutW(dc, box.left + dpx(14), box.top - sz.cy / 2, label, lblLen);
     SetTextColor(dc, t.text);
     RECT tr{box.left + dpx(14), box.top + dpx(2), box.right - dpx(12), box.bottom};
     DrawTextW(dc, val.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX);
@@ -948,18 +1012,20 @@ static std::wstring fmtBytes(long long b)
     else                           swprintf(buf, 64, L"%lld B", b);
     return buf;
 }
-static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOpen, int x, int y, int sz, const ThemeColors &t, bool bright)
+static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOpen, int x, int y, int sz, const ThemeColors &t, bool bright, Graphics *optG = NULL)
 {
     COLORREF cMain = bright ? RGB(255, 255, 255) : (isDir ? t.accent : t.text);
     COLORREF cDim  = bright ? RGB(225, 225, 225) : t.muted;
-    Graphics g(dc);
-    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    std::unique_ptr<Graphics> ownedG;
+    Graphics *gp = optG;
+    if (!gp) { ownedG.reset(new Graphics(dc)); ownedG->SetSmoothingMode(SmoothingModeAntiAlias); gp = ownedG.get(); }
+    Graphics &g = *gp;
     float fx = (float)x, fy = (float)y, s = (float)sz;
     Pen pMain(Color(255, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)), 1.25f);
     Pen pDim(Color(255, GetRValue(cDim), GetGValue(cDim), GetBValue(cDim)), 1.15f);
-    SolidBrush bSoft(Color(isOpen ? 46 : 24, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)));
     if (isDir)
     {
+        SolidBrush bSoft(Color(isOpen ? 46 : 24, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)));
         PointF tab[6] = {{fx + s * 0.08f, fy + s * 0.22f}, {fx + s * 0.42f, fy + s * 0.22f},
                          {fx + s * 0.52f, fy + s * 0.34f}, {fx + s * 0.92f, fy + s * 0.34f},
                          {fx + s * 0.92f, fy + s * 0.84f}, {fx + s * 0.08f, fy + s * 0.84f}};
@@ -969,9 +1035,12 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
             g.DrawLine(&pMain, fx + s * 0.10f, fy + s * 0.50f, fx + s * 0.90f, fy + s * 0.50f);
         return;
     }
-    std::wstring nm = name;
+    static std::wstring nm, ext;
+    nm.assign(name);
     for (auto &c : nm) c = (wchar_t)towlower(c);
-    std::wstring ext = fileExtLower(nm);
+    size_t dot = nm.find_last_of(L'.');
+    if (dot == std::wstring::npos || dot == 0) ext.clear();
+    else ext.assign(nm, dot + 1);
     auto drawDoc = [&](Pen &pen) {
         PointF doc[5] = {{fx + s * 0.18f, fy + s * 0.10f}, {fx + s * 0.62f, fy + s * 0.10f},
                          {fx + s * 0.84f, fy + s * 0.32f}, {fx + s * 0.84f, fy + s * 0.90f},
@@ -1079,6 +1148,7 @@ static void loadFileByPath(const std::wstring &p)
     ed.blockCacheValid = false;
     ed.blockAt.clear();
     gVisValid = false;
+    gEdVer++;
     std::wstring ext = fileExtLower(p);
     ed.lang = langFromExt(ext);
     ed.flcType = flcTypeFromExt(ext);
@@ -1234,13 +1304,20 @@ static void layoutTopBar(int w)
 }
 static int gutterWidth(HDC dc)
 {
-    int digits = std::max(2, (int)std::to_wstring(ed.lines.size()).size());
-    std::wstring sample(digits + 1, L'8'); // "88."
+    static size_t sLines = 0; static int sFont = -1, sDpi = -1, sW = 0;
+    size_t lc = ed.lines.size();
+    if (sLines == lc && sFont == gFontPt && sDpi == gDpi && sW > 0) return sW;
+    int digits = 1;
+    for (size_t v = lc; v >= 10; v /= 10) digits++;
+    digits = std::max(2, digits);
+    wchar_t sample[24];
+    for (int i = 0; i < digits + 1 && i < 23; i++) sample[i] = L'8';
     SIZE sz{};
     HGDIOBJ old = SelectObject(dc, gFontBold);
-    GetTextExtentPoint32W(dc, sample.c_str(), (int)sample.size(), &sz);
+    GetTextExtentPoint32W(dc, sample, std::min(digits + 1, 23), &sz);
     SelectObject(dc, old);
-    return sz.cx + dpx(24);
+    sLines = lc; sFont = gFontPt; sDpi = gDpi;
+    return sW = sz.cx + dpx(24);
 }
 static int lineCountDigits() { return std::max(2, (int)std::to_wstring(ed.lines.size()).size()); }
 
@@ -1310,10 +1387,12 @@ static void selRange(Pos &a, Pos &b) { a = ed.cur; b = ed.anc; if (b < a) std::s
 static void pushUndo()
 {
     ed.undo.push_back({ed.lines, ed.cur, ed.anc});
-    if (ed.undo.size() > 100) ed.undo.erase(ed.undo.begin());
+    size_t maxU = (ed.lines.size() > 20000) ? 15 : 100;
+    if (ed.undo.size() > maxU) ed.undo.erase(ed.undo.begin());
     ed.redo.clear();
     ed.blockCacheValid = false;
     gVisValid = false;
+    gEdVer++;
 }
 
 static void deleteSelection()
@@ -1561,6 +1640,11 @@ static int findVisRow(Pos p)
     }
     return std::max(0, std::min((int)gVisRows.size() - 1, lo));
 }
+static double editorMaxScrollY(int vh)
+{
+    int pad = std::min(std::max(0, vh - gLineH), gLineH * 4);
+    return std::max(0.0, (double)gVisRows.size() * gLineH - vh + pad);
+}
 static void ensureCursorVisible()
 {
     if (!hMain) return;
@@ -1576,19 +1660,102 @@ static void ensureCursorVisible()
     double botY = topY + gLineH;
     if (topY < ed.targetScrollY) ed.targetScrollY = topY;
     if (botY > ed.targetScrollY + vh - gLineH) ed.targetScrollY = botY - vh + gLineH;
-    double maxY = std::max(0.0, (double)gVisRows.size() * gLineH - vh + gLineH * 2);
+    double maxY = editorMaxScrollY(vh);
     ed.targetScrollY = std::max(0.0, std::min(maxY, ed.targetScrollY));
 }
 
 // ---------------------------------------------------------------------------
-// File I/O (Ctrl+O / Ctrl+S)
+// File I/O (Ctrl+O / Ctrl+S) & instant built-in picker (< 5 ms)
 // ---------------------------------------------------------------------------
+static std::wstring parentDirOf(const std::wstring &dir)
+{
+    std::wstring d = dir;
+    while (d.size() > 3 && (d.back() == L'\\' || d.back() == L'/')) d.pop_back();
+    size_t sl = d.find_last_of(L"\\/");
+    if (sl == std::wstring::npos) return d;
+    if (sl <= 2 && d.size() >= 2 && d[1] == L':') return d.substr(0, 3);
+    return d.substr(0, sl);
+}
+static void loadPickerDir(const std::wstring &dir)
+{
+    std::wstring d = dir;
+    while (d.size() > 3 && (d.back() == L'\\' || d.back() == L'/')) d.pop_back();
+    DWORD attr = GetFileAttributesW(d.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) return;
+    gPickDir = d;
+    gPickPathBuf = d;
+    gPickScroll = 0; gPickSel = 0; gPickHover = -1;
+    gPickList.clear();
+    if (d.size() > 3) gPickList.push_back({L"..", parentDirOf(d), true});
+    std::wstring pat = (d.back() == L'\\') ? (d + L"*") : (d + L"\\*");
+    WIN32_FIND_DATAW fd{};
+    HANDLE hf = FindFirstFileW(pat.c_str(), &fd);
+    if (hf != INVALID_HANDLE_VALUE)
+    {
+        std::vector<PickEntry> dirs, files;
+        do
+        {
+            std::wstring nm = fd.cFileName;
+            if (nm == L"." || nm == L"..") continue;
+            bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if (gPickFolder && !isDir) continue;
+            std::wstring full = (d.back() == L'\\') ? (d + nm) : (d + L"\\" + nm);
+            if (isDir) dirs.push_back({nm, full, true});
+            else files.push_back({nm, full, false});
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+        auto cmp = [](const PickEntry &a, const PickEntry &b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; };
+        std::sort(dirs.begin(), dirs.end(), cmp);
+        std::sort(files.begin(), files.end(), cmp);
+        gPickList.reserve(gPickList.size() + dirs.size() + files.size());
+        for (auto &e : dirs) gPickList.push_back(std::move(e));
+        for (auto &e : files) gPickList.push_back(std::move(e));
+    }
+}
+static void openPicker(bool folder)
+{
+    gPickFolder = folder; gPickOpen = true; gPickPathEdit = false;
+    gSettingsOpen = false; gShortcutsOpen = false; gMenuOpen = -1; gCtxOpen = 0;
+    std::wstring start = !gExpRoot.empty() ? gExpRoot : L"";
+    if (start.empty() && !ed.path.empty()) start = parentDirOf(ed.path);
+    if (start.empty())
+    {
+        wchar_t prof[MAX_PATH] = {};
+        if (GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH) > 0)
+            start = std::wstring(prof) + L"\\Documents";
+    }
+    if (start.empty()) start = L"C:\\";
+    loadPickerDir(start);
+    InvalidateRect(hMain, NULL, FALSE);
+    UpdateWindow(hMain);
+}
+static void commitPicker(const std::wstring &path, bool isDir, bool openNow = false)
+{
+    if (gPickFolder)
+    {
+        if (!openNow && isDir) { loadPickerDir(path); InvalidateRect(hMain, NULL, FALSE); return; }
+        std::wstring target = isDir ? path : gPickDir;
+        gPickOpen = false;
+        openFolderRoot(target);
+        InvalidateRect(hMain, NULL, FALSE);
+        UpdateWindow(hMain);
+    }
+    else if (isDir)
+    {
+        loadPickerDir(path);
+        InvalidateRect(hMain, NULL, FALSE);
+    }
+    else
+    {
+        gPickOpen = false;
+        loadFileByPath(path);
+        InvalidateRect(hMain, NULL, FALSE);
+        UpdateWindow(hMain);
+    }
+}
 static void openFileDialog()
 {
-    std::wstring p = pickShellPath(false, false);
-    if (p.empty()) return;
-    loadFileByPath(p);
-    InvalidateRect(hMain, NULL, FALSE);
+    openPicker(false);
 }
 
 static void saveFile(bool forceAs)
@@ -1601,6 +1768,9 @@ static void saveFile(bool forceAs)
         if (p.empty()) return;
     }
     std::wstring all;
+    size_t est = 0;
+    for (const auto &ln : ed.lines) est += ln.size() + 1;
+    all.reserve(est);
     for (size_t i = 0; i < ed.lines.size(); i++)
     {
         all += ed.lines[i];
@@ -1826,7 +1996,9 @@ static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const 
         {
             size_t k = i + 1;
             while (k < n && (iswalnum(ln[k]) || ln[k] == L'_' || (lang == LANG_PS1 && ln[k] == L'-'))) k++;
-            std::wstring word = ln.substr(i, k - i), lo = word;
+            static std::wstring word, lo;
+            word.assign(ln.data() + i, k - i);
+            lo.assign(word);
             for (auto &ch2 : lo) ch2 = (wchar_t)towlower(ch2);
             COLORREF col = t.text;
             if (lang == LANG_PY) { if (pyKeywords().count(word)) col = t.keyword; else if (pyBuiltins().count(word)) col = t.type; else if (k < n && ln[k] == L'(') col = t.func; }
@@ -1922,7 +2094,8 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
         {
             size_t k = i + 1;
             while (k < n && (iswalnum(ln[k]) || ln[k] == L'_')) k++;
-            std::wstring word = ln.substr(i, k - i);
+            static std::wstring word;
+            word.assign(ln.data() + i, k - i);
             COLORREF col = t.text;
             if (cppKeywords().count(word)) col = t.keyword;
             else if (cppTypes().count(word)) col = t.type;
@@ -2295,50 +2468,83 @@ static void boxBlurRGB(const std::vector<float> &src, std::vector<float> &tmp, s
 {
     if (w <= 0 || h <= 0 || rad <= 0) { dst = src; return; }
     float inv = 1.0f / (float)(rad * 2 + 1);
-    // Horizontal pass
+    int w3 = w * 3;
+    // Horizontal running-sum pass (branchless interior for auto-vectorization)
     for (int y = 0; y < h; y++)
     {
-        size_t row = (size_t)y * w * 3;
+        const float *srow = src.data() + (size_t)y * w3;
+        float *trow = tmp.data() + (size_t)y * w3;
         float sr = 0, sg = 0, sb = 0;
         for (int k = -rad; k <= rad; k++)
         {
-            int cx = std::max(0, std::min(w - 1, k));
-            sr += src[row + cx * 3]; sg += src[row + cx * 3 + 1]; sb += src[row + cx * 3 + 2];
+            int cx = k < 0 ? 0 : (k >= w ? w - 1 : k);
+            sr += srow[cx * 3]; sg += srow[cx * 3 + 1]; sb += srow[cx * 3 + 2];
         }
-        for (int x = 0; x < w; x++)
+        int midEnd = w - rad - 1;
+        if (midEnd <= rad)
         {
-            tmp[row + x * 3] = sr * inv; tmp[row + x * 3 + 1] = sg * inv; tmp[row + x * 3 + 2] = sb * inv;
-            int ox = std::max(0, x - rad), ix = std::min(w - 1, x + rad + 1);
-            sr += src[row + ix * 3] - src[row + ox * 3];
-            sg += src[row + ix * 3 + 1] - src[row + ox * 3 + 1];
-            sb += src[row + ix * 3 + 2] - src[row + ox * 3 + 2];
+            for (int x = 0; x < w; x++)
+            {
+                trow[x * 3] = sr * inv; trow[x * 3 + 1] = sg * inv; trow[x * 3 + 2] = sb * inv;
+                int ox = x - rad < 0 ? 0 : x - rad, ix = x + rad + 1 >= w ? w - 1 : x + rad + 1;
+                sr += srow[ix * 3] - srow[ox * 3];
+                sg += srow[ix * 3 + 1] - srow[ox * 3 + 1];
+                sb += srow[ix * 3 + 2] - srow[ox * 3 + 2];
+            }
+        }
+        else
+        {
+            for (int x = 0; x < rad; x++)
+            {
+                trow[x * 3] = sr * inv; trow[x * 3 + 1] = sg * inv; trow[x * 3 + 2] = sb * inv;
+                int ix = x + rad + 1;
+                sr += srow[ix * 3] - srow[0];
+                sg += srow[ix * 3 + 1] - srow[1];
+                sb += srow[ix * 3 + 2] - srow[2];
+            }
+            for (int x = rad; x < midEnd; x++)
+            {
+                trow[x * 3] = sr * inv; trow[x * 3 + 1] = sg * inv; trow[x * 3 + 2] = sb * inv;
+                int ox = (x - rad) * 3, ix = (x + rad + 1) * 3;
+                sr += srow[ix] - srow[ox];
+                sg += srow[ix + 1] - srow[ox + 1];
+                sb += srow[ix + 2] - srow[ox + 2];
+            }
+            int last3 = (w - 1) * 3;
+            for (int x = midEnd; x < w; x++)
+            {
+                trow[x * 3] = sr * inv; trow[x * 3 + 1] = sg * inv; trow[x * 3 + 2] = sb * inv;
+                int ox = (x - rad) * 3;
+                sr += srow[last3] - srow[ox];
+                sg += srow[last3 + 1] - srow[ox + 1];
+                sb += srow[last3 + 2] - srow[ox + 2];
+            }
         }
     }
-    // Vertical pass
-    for (int x = 0; x < w; x++)
+    // Vertical running-sum pass in row-major order (colSum stays in L1 cache!)
+    static std::vector<float> colSum;
+    colSum.assign((size_t)w3, 0.0f);
+    for (int k = -rad; k <= rad; k++)
     {
-        float sr = 0, sg = 0, sb = 0;
-        for (int k = -rad; k <= rad; k++)
-        {
-            int cy = std::max(0, std::min(h - 1, k));
-            size_t idx = ((size_t)cy * w + x) * 3;
-            sr += tmp[idx]; sg += tmp[idx + 1]; sb += tmp[idx + 2];
-        }
-        for (int y = 0; y < h; y++)
-        {
-            size_t idx = ((size_t)y * w + x) * 3;
-            dst[idx] = sr * inv; dst[idx + 1] = sg * inv; dst[idx + 2] = sb * inv;
-            int oy = std::max(0, y - rad), iy = std::min(h - 1, y + rad + 1);
-            size_t oi = ((size_t)oy * w + x) * 3, ii = ((size_t)iy * w + x) * 3;
-            sr += tmp[ii] - tmp[oi]; sg += tmp[ii + 1] - tmp[oi + 1]; sb += tmp[ii + 2] - tmp[oi + 2];
-        }
+        int cy = k < 0 ? 0 : (k >= h ? h - 1 : k);
+        const float *tr = tmp.data() + (size_t)cy * w3;
+        for (int i = 0; i < w3; i++) colSum[i] += tr[i];
+    }
+    for (int y = 0; y < h; y++)
+    {
+        float *dr = dst.data() + (size_t)y * w3;
+        for (int i = 0; i < w3; i++) dr[i] = colSum[i] * inv;
+        int oy = y - rad < 0 ? 0 : y - rad, iy = y + rad + 1 >= h ? h - 1 : y + rad + 1;
+        const float *orow = tmp.data() + (size_t)oy * w3;
+        const float *irow = tmp.data() + (size_t)iy * w3;
+        for (int i = 0; i < w3; i++) colSum[i] += irow[i] - orow[i];
     }
 }
 
 // Blur only bright icon/text pixels inside seedRc over uniform bg (no outer box halo)
 static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
 {
-    if (!gSet.haloMode || !gBackBits || gBackW <= 0 || gBackH <= 0) return;
+    if (!gSet.haloMode || gSet.haloUiPct <= 0 || !gBackBits || gBackW <= 0 || gBackH <= 0) return;
     GdiFlush();
     if (pad < 0) pad = dpx(11);
     int sx0 = std::max(0, (int)seedRc.left), sy0 = std::max(0, (int)seedRc.top);
@@ -2352,8 +2558,8 @@ static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
     int br = GetRValue(bg), bgG = GetGValue(bg), bb = GetBValue(bg);
     static std::vector<float> seed, tmp, in1, in2, out1, out2;
     size_t cnt = (size_t)pw * ph * 3;
-    seed.assign(cnt, 0.0f); tmp.resize(cnt);
-    in1.resize(cnt); in2.resize(cnt); out1.resize(cnt); out2.resize(cnt);
+    seed.assign(cnt, 0.0f);
+    bool anySeed = false;
     for (int y = sy0; y < sy1; y++)
     {
         uint32_t *row = gBackBits + (size_t)y * gBackW;
@@ -2361,20 +2567,24 @@ static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
         for (int x = sx0; x < sx1; x++)
         {
             uint32_t px = row[x];
-            int dr = std::max(0, (int)((px >> 16) & 0xFF) - br);
-            int dg = std::max(0, (int)((px >> 8) & 0xFF) - bgG);
-            int db = std::max(0, (int)(px & 0xFF) - bb);
+            int dr = (int)((px >> 16) & 0xFF) - br; if (dr < 0) dr = 0;
+            int dg = (int)((px >> 8) & 0xFF) - bgG; if (dg < 0) dg = 0;
+            int db = (int)(px & 0xFF) - bb;          if (db < 0) db = 0;
             if (dr + dg + db < 24) continue;
             size_t oi = (dy + (x - px0)) * 3;
             seed[oi] = (float)dr; seed[oi + 1] = (float)dg; seed[oi + 2] = (float)db;
+            anySeed = true;
         }
     }
+    if (!anySeed) return;
+    tmp.resize(cnt); in1.resize(cnt); in2.resize(cnt); out1.resize(cnt); out2.resize(cnt);
     int r1 = std::max(1, dpx(2)), r2 = std::max(2, dpx(4));
     boxBlurRGB(seed, tmp, in1, pw, ph, r1);
     boxBlurRGB(in1, tmp, in2, pw, ph, r1);
     boxBlurRGB(seed, tmp, out1, pw, ph, r2);
     boxBlurRGB(out1, tmp, out2, pw, ph, r2);
-    float kIn = 0.34f * gain, kOut = 0.38f * gain;
+    float uiScale = gSet.haloUiPct / 100.0f;
+    float kIn = 0.34f * gain * uiScale, kOut = 0.38f * gain * uiScale;
     for (int y = py0; y < py1; y++)
     {
         uint32_t *row = gBackBits + (size_t)y * gBackW;
@@ -2387,9 +2597,9 @@ static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
             float gb = in2[oi + 2] * kIn + out2[oi + 2] * kOut;
             if (gr < 0.6f && gg < 0.6f && gb < 0.6f) continue;
             uint32_t px = row[x];
-            int r = std::min(255, (int)((px >> 16) & 0xFF) + (int)gr);
-            int g = std::min(255, (int)((px >> 8) & 0xFF) + (int)gg);
-            int b = std::min(255, (int)(px & 0xFF) + (int)gb);
+            int r = (int)((px >> 16) & 0xFF) + (int)gr; if (r > 255) r = 255;
+            int g = (int)((px >> 8) & 0xFF) + (int)gg;  if (g > 255) g = 255;
+            int b = (int)(px & 0xFF) + (int)gb;         if (b > 255) b = 255;
             row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
         }
     }
@@ -2397,30 +2607,32 @@ static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
 
 static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1, int y1, int codeX, const ThemeColors &t)
 {
+    (void)codeX;
     if (!bits) return;
     x0 = std::max(0, x0); y0 = std::max(0, y0);
     x1 = std::min(bw, x1); y1 = std::min(bh, y1);
-    int gx0 = x0; // include gutter strip so glow spills smoothly behind line numbers!
     if (x1 <= x0 || y1 <= y0) return;
 
-    // 1. Half-res saturated-token extraction (auto-matches keywords/types/funcs/strings on ALL 4 themes!)
-    int gw = (x1 - gx0 + 1) / 2, gh = (y1 - y0 + 1) / 2;
-    if (gw > 2 && gh > 2)
+    // 1. Quarter-res (4x4) token extraction + branchless row-major blur -> fixed-point uint16 grid
+    int gw = (x1 - x0 + 3) / 4, gh = (y1 - y0 + 3) / 4;
+    static std::vector<uint16_t> combI;
+    bool doHalo = (gSet.haloMode && gw > 2 && gh > 2);
+    if (doHalo)
     {
         static std::vector<float> seed, tmp, inner1, inner2, outer1, outer2;
         size_t cnt = (size_t)gw * gh * 3;
-        seed.assign(cnt, 0.0f); tmp.resize(cnt);
-        inner1.resize(cnt); inner2.resize(cnt); outer1.resize(cnt); outer2.resize(cnt);
+        seed.assign(cnt, 0.0f);
+        bool anySeed = false;
         int bgLum = std::max((int)GetRValue(t.bgEditor), std::max((int)GetGValue(t.bgEditor), (int)GetBValue(t.bgEditor)));
         bool darkFilm = (gThemeIdx == 0 || gThemeIdx == 3);
         int lumGate = bgLum + (darkFilm ? 110 : 122);
         int cR = GetRValue(t.comment), cG = GetGValue(t.comment), cB = GetBValue(t.comment);
         for (int hy = 0; hy < gh; hy++)
         {
-            int sy0 = y0 + hy * 2, sy1 = std::min(y1, sy0 + 2);
+            int sy0 = y0 + hy * 4, sy1 = std::min(y1, sy0 + 4);
             for (int hx = 0; hx < gw; hx++)
             {
-                int sx0 = gx0 + hx * 2, sx1 = std::min(x1, sx0 + 2);
+                int sx0 = x0 + hx * 4, sx1 = std::min(x1, sx0 + 4);
                 float ar = 0, ag = 0, ab = 0;
                 for (int sy = sy0; sy < sy1; sy++)
                 {
@@ -2429,56 +2641,50 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
                     {
                         uint32_t px = row[sx];
                         int r = (px >> 16) & 0xFF, g = (px >> 8) & 0xFF, b = px & 0xFF;
-                        int mx = std::max(r, std::max(g, b));
-                        int mn = std::min(r, std::min(g, b));
+                        int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+                        if (mx <= lumGate) continue;
+                        int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
                         int sat = mx - mn;
-                        if (sat > 36 && mx > lumGate)
+                        if (sat > 36)
                         {
-                            // Keep comments soft/matte (important for Halo's warm sepia comments)
                             int dr = r - cR, dg = g - cG, db = b - cB;
                             if (dr * dr + dg * dg + db * db < 2800) continue;
-                            float wgt = std::min(1.0f, (float)(sat - 36) / 68.0f);
+                            float wgt = sat >= 104 ? 1.0f : (float)(sat - 36) * (1.0f / 68.0f);
                             ar += r * wgt; ag += g * wgt; ab += b * wgt;
                         }
                     }
                 }
-                size_t oi = ((size_t)hy * gw + hx) * 3;
-                seed[oi] = ar * 0.25f; seed[oi + 1] = ag * 0.25f; seed[oi + 2] = ab * 0.25f;
+                if (ar + ag + ab > 0.0f)
+                {
+                    size_t oi = ((size_t)hy * gw + hx) * 3;
+                    seed[oi] = ar * 0.0625f; seed[oi + 1] = ag * 0.0625f; seed[oi + 2] = ab * 0.0625f;
+                    anySeed = true;
+                }
             }
         }
-        // Two-pass separable box blurs: wider soft halation spread without harsher peaks
-        boxBlurRGB(seed, tmp, inner1, gw, gh, 3);
-        boxBlurRGB(inner1, tmp, inner2, gw, gh, 3);
-        boxBlurRGB(seed, tmp, outer1, gw, gh, 10);
-        boxBlurRGB(outer1, tmp, outer2, gw, gh, 10);
-
-        float kIn = darkFilm ? 1.15f : 0.90f;
-        float kOut = darkFilm ? 1.25f : 0.95f;
-        for (int y = y0; y < y1; y++)
+        if (!anySeed) doHalo = false;
+        else
         {
-            int hy = std::min(gh - 1, (y - y0) / 2);
-            uint32_t *row = bits + (size_t)y * bw;
-            for (int x = gx0; x < x1; x++)
+            tmp.resize(cnt); inner1.resize(cnt); inner2.resize(cnt); outer1.resize(cnt); outer2.resize(cnt); combI.resize(cnt);
+            boxBlurRGB(seed, tmp, inner1, gw, gh, 2);
+            boxBlurRGB(inner1, tmp, inner2, gw, gh, 2);
+            boxBlurRGB(seed, tmp, outer1, gw, gh, 5);
+            boxBlurRGB(outer1, tmp, outer2, gw, gh, 5);
+            float codeScale = 0.50f; // fixed 50% Code Glow intensity
+            float kIn = (darkFilm ? 1.15f : 0.90f) * codeScale * 16.0f;
+            float kOut = (darkFilm ? 1.25f : 0.95f) * codeScale * 16.0f;
+            for (size_t i = 0; i < cnt; i++)
             {
-                int hx = std::min(gw - 1, (x - gx0) / 2);
-                size_t oi = ((size_t)hy * gw + hx) * 3;
-                float gr = inner2[oi] * kIn + outer2[oi] * kOut;
-                float gg = inner2[oi + 1] * kIn + outer2[oi + 1] * kOut;
-                float gb = inner2[oi + 2] * kIn + outer2[oi + 2] * kOut;
-                if (gr < 0.6f && gg < 0.6f && gb < 0.6f) continue;
-                uint32_t px = row[x];
-                int r = std::min(255, (int)((px >> 16) & 0xFF) + (int)gr);
-                int g = std::min(255, (int)((px >> 8) & 0xFF) + (int)gg);
-                int b = std::min(255, (int)(px & 0xFF) + (int)gb);
-                row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                float v = inner2[i] * kIn + outer2[i] * kOut;
+                combI[i] = (uint16_t)(v <= 0.0f ? 0 : (v >= 4080.0f ? 4080 : (int)v));
             }
         }
     }
 
-    // 2. Subtle matte film grain across the editor surface (cached 256x256 tile, zero flicker)
+    // 2. Cached matte film grain tile (256x256, zero flicker)
     static int8_t gNoise[256 * 256];
     static bool gNoiseInit = false;
-    if (!gNoiseInit)
+    if (gSet.haloNoise && !gNoiseInit)
     {
         uint32_t rng = 0xC47BB202u;
         auto nxt = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (int)(rng & 0xFF); };
@@ -2486,36 +2692,76 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
             gNoise[i] = (int8_t)(((nxt() + nxt()) >> 1) - 128);
         gNoiseInit = true;
     }
+    if (!doHalo && !gSet.haloNoise) return;
     int amp = (gThemeIdx == 0 || gThemeIdx == 3) ? 11 : 8;
+    bool doNoise = gSet.haloNoise;
+
+    // 3. Single merged read-modify-write sweep (integer fixed-point 4x4 bilinear, zero floats!)
     for (int y = y0; y < y1; y++)
     {
+        int ry = y - y0;
         uint32_t *row = bits + (size_t)y * bw;
         int ny = (y & 255) << 8;
+        if (!doHalo)
+        {
+            for (int x = x0; x < x1; x++)
+            {
+                int n = ((int)gNoise[ny | (x & 255)] * amp) >> 7;
+                if (!n) continue;
+                uint32_t px = row[x];
+                int r = (int)((px >> 16) & 0xFF) + n; if ((unsigned)r > 255u) r = r < 0 ? 0 : 255;
+                int g = (int)((px >> 8) & 0xFF) + n;  if ((unsigned)g > 255u) g = g < 0 ? 0 : 255;
+                int b = (int)(px & 0xFF) + n;         if ((unsigned)b > 255u) b = b < 0 ? 0 : 255;
+                row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+            }
+            continue;
+        }
+        int yA = ry >> 2;
+        int yB = (yA + 1 < gh) ? yA + 1 : yA;
+        int wy1 = ry & 3, wy0 = 4 - wy1;
+        const uint16_t *rA = combI.data() + (size_t)yA * gw * 3;
+        const uint16_t *rB = combI.data() + (size_t)yB * gw * 3;
         for (int x = x0; x < x1; x++)
         {
-            int n = ((int)gNoise[ny | (x & 255)] * amp) >> 7;
-            if (!n) continue;
+            int rx = x - x0;
+            int xA = rx >> 2;
+            int xB = (xA + 1 < gw) ? xA + 1 : xA;
+            int wx1 = rx & 3, wx0 = 4 - wx1;
+            int w00 = wx0 * wy0, w10 = wx1 * wy0, w01 = wx0 * wy1, w11 = wx1 * wy1;
+            int iA = xA * 3, iB = xB * 3;
+            int gr = (rA[iA] * w00 + rA[iB] * w10 + rB[iA] * w01 + rB[iB] * w11) >> 8;
+            int gg = (rA[iA + 1] * w00 + rA[iB + 1] * w10 + rB[iA + 1] * w01 + rB[iB + 1] * w11) >> 8;
+            int gb = (rA[iA + 2] * w00 + rA[iB + 2] * w10 + rB[iA + 2] * w01 + rB[iB + 2] * w11) >> 8;
+            int n = doNoise ? (((int)gNoise[ny | (x & 255)] * amp) >> 7) : 0;
+            if ((gr | gg | gb | n) == 0) continue;
             uint32_t px = row[x];
-            int r = std::max(0, std::min(255, (int)((px >> 16) & 0xFF) + n));
-            int g = std::max(0, std::min(255, (int)((px >> 8) & 0xFF) + n));
-            int b = std::max(0, std::min(255, (int)(px & 0xFF) + n));
+            int r = (int)((px >> 16) & 0xFF) + gr + n; if ((unsigned)r > 255u) r = r < 0 ? 0 : 255;
+            int g = (int)((px >> 8) & 0xFF) + gg + n;  if ((unsigned)g > 255u) g = g < 0 ? 0 : 255;
+            int b = (int)(px & 0xFF) + gb + n;         if ((unsigned)b > 255u) b = b < 0 ? 0 : 255;
             row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
         }
     }
 }
 
-static void paint(HDC hdc, int w, int h)
+static void ensureEdCache(HDC ref, int cw, int ch)
+{
+    if (gEdCacheDC && cw == gEdCacheW && ch == gEdCacheH) return;
+    if (gEdCacheBmp) DeleteObject(gEdCacheBmp);
+    if (gEdCacheDC) DeleteDC(gEdCacheDC);
+    gEdCacheDC = CreateCompatibleDC(ref);
+    gEdCacheBmp = CreateCompatibleBitmap(ref, cw, ch);
+    SelectObject(gEdCacheDC, gEdCacheBmp);
+    gEdCacheW = cw;
+    gEdCacheH = ch;
+    gEdCacheValid = false;
+}
+
+static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
 {
     if (w <= 0 || h <= 0) return;
     ensureBackbuffer(hdc, w, h);
     HDC dc = gBackDC;
     const ThemeColors &t = TH();
-
-    // Background fill
-    HBRUSH bgBr = CreateSolidBrush(t.bgEditor);
-    RECT all{0, 0, w, h};
-    FillRect(dc, &all, bgBr);
-    DeleteObject(bgBr);
     SetBkMode(dc, TRANSPARENT);
 
     RECT er = edRect(w, h);
@@ -2531,231 +2777,301 @@ static void paint(HDC hdc, int w, int h)
 
     bool flcCanvasMode = (ed.flcType != 0 && !gFlcSource && !ed.isBinary);
     gFlcToggleRc = {0, 0, 0, 0};
-    if (flcCanvasMode)
+
+    // Cached editor surface (skips text layout, GDI draws, Halo blur & noise on caret blink/hover/modals!)
+    int ecX = er.left, ecY = er.top - edPad(), ecW = std::max(0, (int)(er.right - er.left)), ecH = std::max(0, (int)(er.bottom - ecY));
+    EdCacheKey ck{
+        w, h, (int)er.left, (int)er.top, (int)er.right, (int)er.bottom, gDpi, gThemeIdx, gFontPt, gSet.lineHeightPct, gSet.tabSize,
+        (int)lround(ed.scrollY), (int)lround(ed.scrollX), ed.cur.row, ed.cur.col, ed.anc.row, ed.anc.col, ed.flcType,
+        ed.fileSizeBytes, gEdVer, gSet.wordWrap, gSet.lineHl, gSet.indentGuides, gSet.bracketMatch,
+        gSet.haloMode, gSet.haloNoise, ed.isBinary, ed.isImage, gFlcSource, gFindOpen,
+        (void *)gPreviewImg, (int)lroundf(gFlcPanX), (int)lroundf(gFlcPanY), (int)lroundf(gFlcZoom * 1000.0f),
+        ed.path, gFindOpen ? gFindQuery : std::wstring()
+    };
+    bool edCacheHit = (ecW > 0 && ecH > 0 && gEdCacheValid && gEdCacheW == ecW && gEdCacheH == ecH && gEdCacheKey == ck);
+
+    // Caret-only dirty-rect fast path (~1.5 KB BitBlt instead of 4-8 MB full-window redraw when idle!)
+    if (dirtyRc && edCacheHit && !ed.isBinary && !flcCanvasMode && gSecFocus == 0 &&
+        !gPickOpen && !gSettingsOpen && !gShortcutsOpen && gMenuOpen < 0 && gCtxOpen == 0 &&
+        !gFindOpen && !gGotoOpen && !ed.acOpen && gCaretLeadX >= 0.0f &&
+        dirtyRc->right > dirtyRc->left && dirtyRc->bottom > dirtyRc->top &&
+        dirtyRc->left >= ecX && dirtyRc->top >= er.top &&
+        dirtyRc->right <= er.right - dpx(12) && dirtyRc->bottom <= er.bottom - 1 &&
+        dirtyRc->right - dirtyRc->left < dpx(80) && dirtyRc->bottom - dirtyRc->top < dpx(80))
     {
-        drawFlcCanvas(dc, er, t);
-        if (gSet.haloMode)
+        int rx = dirtyRc->left, ry = dirtyRc->top, rw = dirtyRc->right - rx, rh = dirtyRc->bottom - ry;
+        BitBlt(dc, rx, ry, rw, rh, gEdCacheDC, rx - ecX, ry - ecY, SRCCOPY);
+        if (GetFocus() == hMain)
         {
-            GdiFlush();
-            applyHaloPass(gBackBits, gBackW, gBackH, er.left, er.top - edPad(), er.right, er.bottom, er.left, t);
-        }
-    }
-    else if (ed.isBinary)
-    {
-        int cx = (er.left + er.right) / 2, cy = (er.top + er.bottom) / 2;
-        if (ed.isImage && gPreviewImg)
-        {
-            int maxW = std::max(dpx(64), (int)(er.right - er.left - dpx(80)));
-            int maxH = std::max(dpx(64), (int)(er.bottom - er.top - dpx(120)));
-            int dw = gPreviewW, dh = gPreviewH;
-            if (dw < dpx(128) && dh < dpx(128))
+            double idle = std::max(0.0, nowSec() - gLastMoveSec);
+            float alpha = 1.0f;
+            if (idle > 0.45)
             {
-                int scale = std::min(maxW / std::max(1, dw), maxH / std::max(1, dh));
-                scale = std::max(1, std::min(scale, 4));
-                dw *= scale; dh *= scale;
-            }
-            if (dw > maxW || dh > maxH)
-            {
-                double s = std::min((double)maxW / std::max(1, dw), (double)maxH / std::max(1, dh));
-                dw = std::max(1, (int)(dw * s)); dh = std::max(1, (int)(dh * s));
-            }
-            RECT ir{cx - dw / 2, cy - dh / 2 - dpx(16), cx + dw / 2, cy + dh / 2 - dpx(16)};
-            RECT frame{ir.left - dpx(6), ir.top - dpx(6), ir.right + dpx(6), ir.bottom + dpx(6)};
-            drawShadow(dc, frame, dpx(8));
-            roundFill(dc, frame, dpx(8), t.bgPanel, t.border);
-            // Subtle monochrome checkerboard for transparent PNG/ICO
-            int cell = dpx(10);
-            HBRUSH cbA = CreateSolidBrush(RGB(44, 44, 46)), cbB = CreateSolidBrush(RGB(30, 30, 32));
-            for (int yy = ir.top; yy < ir.bottom; yy += cell)
-                for (int xx = ir.left; xx < ir.right; xx += cell)
+                if (gSet.caretStyle == 0)
                 {
-                    RECT tile{xx, yy, std::min((int)ir.right, xx + cell), std::min((int)ir.bottom, yy + cell)};
-                    FillRect(dc, &tile, (((xx - ir.left) / cell + (yy - ir.top) / cell) & 1) ? cbA : cbB);
+                    float ph = (float)fmod(idle - 0.45, 1.05) / 1.05f;
+                    alpha = 0.16f + 0.84f * (0.5f + 0.5f * cosf(ph * 6.2831853f));
                 }
-            DeleteObject(cbA); DeleteObject(cbB);
-            Graphics ig(dc);
-            ig.SetInterpolationMode(gPreviewW <= 64 ? InterpolationModeNearestNeighbor : InterpolationModeHighQualityBicubic);
-            ig.DrawImage(gPreviewImg, (int)ir.left, (int)ir.top, dw, dh);
-            SelectObject(dc, gFontUI);
-            SetTextColor(dc, t.muted);
-            std::wstring info = docName() + L"  (" + std::to_wstring(gPreviewW) + L"\u00D7" + std::to_wstring(gPreviewH) + L" \u00B7 " + fmtBytes(ed.fileSizeBytes) + L")";
-            RECT tr{er.left + dpx(20), frame.bottom + dpx(12), er.right - dpx(20), frame.bottom + dpx(36)};
-            DrawTextW(dc, info.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                else if (gSet.caretStyle == 1)
+                    alpha = (fmod(idle - 0.45, 1.0) < 0.55) ? 1.0f : 0.0f;
+            }
+            BYTE a = (BYTE)std::max(0, std::min(255, (int)lroundf(alpha * 255.0f)));
+            if (a > 0)
+            {
+                Graphics g(dc);
+                g.SetSmoothingMode(SmoothingModeAntiAlias);
+                g.SetClip(Rect(std::max(rx, codeX), ry, std::max(0, (rx + rw) - std::max(rx, codeX)), rh));
+                SolidBrush hb(Color(a, GetRValue(t.text), GetGValue(t.text), GetBValue(t.text)));
+                float cw = (float)gCaretW, ch = (float)gCaretH;
+                float rad = std::min(cw * 0.5f, 1.5f);
+                GraphicsPath hp;
+                addRoundRectPath(hp, gCaretLeadX, gCaretLeadY, cw, ch, rad);
+                g.FillPath(&hb, &hp);
+            }
         }
-        else
-        {
-            int isz = dpx(44);
-            drawFileIcon(dc, docName(), false, false, cx - isz / 2, cy - dpx(66), isz, t, false);
-            SelectObject(dc, gFontBold);
-            SetTextColor(dc, t.text);
-            std::wstring hdr = docName() + L"  (" + fmtBytes(ed.fileSizeBytes) + L")";
-            RECT hr{er.left + dpx(24), cy - dpx(10), er.right - dpx(24), cy + dpx(18)};
-            DrawTextW(dc, hdr.c_str(), -1, &hr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            SelectObject(dc, gFontUI);
-            SetTextColor(dc, t.muted);
-            RECT sr{er.left + dpx(24), cy + dpx(20), er.right - dpx(24), cy + dpx(44)};
-            DrawTextW(dc, ed.binReason.c_str(), -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        }
+        BitBlt(hdc, rx, ry, rw, rh, dc, rx, ry, SRCCOPY);
+        return;
+    }
+
+    if (edCacheHit)
+    {
+        BitBlt(dc, ecX, ecY, ecW, ecH, gEdCacheDC, 0, 0, SRCCOPY);
     }
     else
     {
-        // Cached per-line block-comment state: O(1) per frame after first pass!
-        if (ed.isCpp && (!ed.blockCacheValid || ed.blockAt.size() != ed.lines.size()))
+        RECT ecRc{ecX, ecY, ecX + ecW, ecY + ecH};
+        fillRectFast(dc, ecRc, t.bgEditor);
+        if (flcCanvasMode)
         {
-            ed.blockAt.resize(ed.lines.size());
-            bool ib = false;
-            for (size_t r = 0; r < ed.lines.size(); r++)
+            drawFlcCanvas(dc, er, t);
+            if (gSet.haloMode || gSet.haloNoise)
             {
-                ed.blockAt[r] = ib ? 1 : 0;
-                const std::wstring &ln = ed.lines[r];
-                if (ln.size() > 4000) continue;
-                for (size_t i = 0; i + 1 < ln.size(); i++)
-                {
-                    if (!ib && ln[i] == L'/' && ln[i + 1] == L'/') break;
-                    if (!ib && ln[i] == L'/' && ln[i + 1] == L'*') { ib = true; i++; }
-                    else if (ib && ln[i] == L'*' && ln[i + 1] == L'/') { ib = false; i++; }
-                }
+                GdiFlush();
+                applyHaloPass(gBackBits, gBackW, gBackH, er.left, er.top - edPad(), er.right, er.bottom, er.left, t);
             }
-            ed.blockCacheValid = true;
         }
-
-        Pos selA, selB;
-        bool sel = hasSel();
-        if (sel) selRange(selA, selB);
-        Pos bmA{-1, -1}, bmB{-1, -1};
-        bool hasBM = ed.isCpp && gSet.bracketMatch && findMatchingBracket(ed.cur, bmA, bmB);
-        HBRUSH hlBr = CreateSolidBrush(t.lineHl);
-        HPEN guidePen = CreatePen(PS_SOLID, 1, t.border);
-
-        SetBkMode(dc, TRANSPARENT);
-
-        // ONE SINGLE LOOP over visual rows: line number + active highlight + indent guides + selection + code share exact y!
-        for (int vi = firstVR; vi <= lastVR; vi++)
+        else if (ed.isBinary)
         {
-            const VisualRow &vr = gVisRows[vi];
-            int r = vr.line;
-            int rowTop = er.top + vi * gLineH - (int)lround(ed.scrollY);
-            int textY = rowTop + gTextPadY;
-            bool active = (r == ed.cur.row);
-            const std::wstring &ln = ed.lines[r];
-            int rowEndCol = vr.col0 + vr.len;
-            int drawX0 = codeX - vr.col0 * gCharW - (int)lround(ed.scrollX);
-
-            if (active && gSet.lineHl && !sel)
+            int cx = (er.left + er.right) / 2, cy = (er.top + er.bottom) / 2;
+            if (ed.isImage && gPreviewImg)
             {
-                RECT hl{er.left, rowTop, er.right, rowTop + gLineH};
-                FillRect(dc, &hl, hlBr);
-            }
-
-            if (gSet.indentGuides && vr.col0 == 0)
-            {
-                int lead = 0, maxLead = std::min((int)ln.size(), firstCol + visCols);
-                while (lead < maxLead && ln[lead] == L' ') lead++;
-                HGDIOBJ og = SelectObject(dc, guidePen);
-                for (int col = gSet.tabSize; col < lead; col += gSet.tabSize)
+                int maxW = std::max(dpx(64), (int)(er.right - er.left - dpx(80)));
+                int maxH = std::max(dpx(64), (int)(er.bottom - er.top - dpx(120)));
+                int dw = gPreviewW, dh = gPreviewH;
+                if (dw < dpx(128) && dh < dpx(128))
                 {
-                    int gx = codeX + col * gCharW - (int)lround(ed.scrollX);
-                    if (gx < codeX) continue;
-                    MoveToEx(dc, gx, rowTop, NULL);
-                    LineTo(dc, gx, rowTop + gLineH);
+                    int scale = std::min(maxW / std::max(1, dw), maxH / std::max(1, dh));
+                    scale = std::max(1, std::min(scale, 4));
+                    dw *= scale; dh *= scale;
                 }
-                SelectObject(dc, og);
-            }
-
-            if (gFindOpen && !gFindQuery.empty() && ln.size() <= 20000)
-            {
-                size_t fp = std::min((size_t)vr.col0, ln.size());
-                while ((fp = ln.find(gFindQuery, fp)) != std::wstring::npos && (int)fp < rowEndCol)
+                if (dw > maxW || dh > maxH)
                 {
-                    int fx0 = drawX0 + (int)fp * gCharW;
-                    if (fx0 > er.right) break;
-                    int fx1 = drawX0 + std::min(rowEndCol, (int)(fp + gFindQuery.size())) * gCharW;
-                    roundFill(dc, RECT{fx0, rowTop + 1, fx1, rowTop + gLineH - 1}, dpx(3), t.selBg, t.accent);
-                    fp += gFindQuery.size();
+                    double s = std::min((double)maxW / std::max(1, dw), (double)maxH / std::max(1, dh));
+                    dw = std::max(1, (int)(dw * s)); dh = std::max(1, (int)(dh * s));
                 }
-            }
-
-            if (hasBM)
-            {
-                for (const Pos &bp : {bmA, bmB})
-                {
-                    if (bp.row == r && bp.col >= vr.col0 && bp.col < rowEndCol)
+                RECT ir{cx - dw / 2, cy - dh / 2 - dpx(16), cx + dw / 2, cy + dh / 2 - dpx(16)};
+                RECT frame{ir.left - dpx(6), ir.top - dpx(6), ir.right + dpx(6), ir.bottom + dpx(6)};
+                drawShadow(dc, frame, dpx(8));
+                roundFill(dc, frame, dpx(8), t.bgPanel, t.border);
+                // Subtle monochrome checkerboard for transparent PNG/ICO
+                int cell = dpx(10);
+                for (int yy = ir.top; yy < ir.bottom; yy += cell)
+                    for (int xx = ir.left; xx < ir.right; xx += cell)
                     {
-                        int bx = drawX0 + bp.col * gCharW;
-                        roundFill(dc, RECT{bx, rowTop + 1, bx + gCharW, rowTop + gLineH - 1}, dpx(2), t.lineHl, t.accent);
+                        RECT tile{xx, yy, std::min((int)ir.right, xx + cell), std::min((int)ir.bottom, yy + cell)};
+                        fillRectFast(dc, tile, (((xx - ir.left) / cell + (yy - ir.top) / cell) & 1) ? RGB(44, 44, 46) : RGB(30, 30, 32));
                     }
-                }
-            }
-
-            if (sel && r >= selA.row && r <= selB.row)
-            {
-                int c0 = (r == selA.row) ? selA.col : 0;
-                int c1 = (r == selB.row) ? selB.col : (int)ln.size();
-                int vc0 = std::max(vr.col0, c0), vc1 = std::min(rowEndCol, c1);
-                if (vc1 > vc0 || (r < selB.row && c1 >= rowEndCol && vc0 <= rowEndCol))
-                {
-                    int sx0 = drawX0 + vc0 * gCharW;
-                    int sx1 = drawX0 + vc1 * gCharW;
-                    if (r < selB.row && c1 >= rowEndCol) sx1 += gCharW / 2;
-                    RECT sr{std::max(codeX, sx0), rowTop + 1, std::min((int)er.right, sx1), rowTop + gLineH - 1};
-                    if (sr.right > sr.left) roundFill(dc, sr, dpx(3), t.selBg);
-                }
-            }
-
-            if (vr.col0 == 0)
-            {
-                wchar_t nb[32];
-                wsprintfW(nb, L"%d.", r + 1);
-                SelectObject(dc, active ? gFontBold : gFontCode);
-                SetTextColor(dc, active ? t.text : t.muted);
-                SetTextAlign(dc, TA_RIGHT | TA_TOP);
-                TextOutW(dc, codeX - dpx(14), textY, nb, (int)wcslen(nb));
-            }
-
-            SelectObject(dc, gFontCode);
-            SetTextAlign(dc, TA_LEFT | TA_TOP);
-            int sv = SaveDC(dc);
-            int rowRight = std::min((int)(er.right - dpx(10)), codeX + vr.len * gCharW + 1);
-            IntersectClipRect(dc, codeX, rowTop, rowRight, rowTop + gLineH);
-            if (ed.lang == LANG_PLAIN || ln.size() > 4000)
-            {
-                size_t s0 = std::min((size_t)(vr.col0 + (gSet.wordWrap ? 0 : firstCol)), ln.size());
-                size_t maxLen = std::min((size_t)rowEndCol - std::min(s0, (size_t)rowEndCol), (size_t)visCols);
-                if (maxLen > 0)
-                {
-                    SetTextColor(dc, t.text);
-                    TextOutW(dc, drawX0 + (int)s0 * gCharW, textY, ln.data() + s0, (int)maxLen);
-                }
-            }
-            else if (ed.lang == LANG_CPP)
-            {
-                bool inBlock = (r < (int)ed.blockAt.size()) && (ed.blockAt[r] != 0);
-                drawHighlightedLine(dc, ln, drawX0, textY, t, inBlock, codeX, rowRight);
+                Graphics ig(dc);
+                ig.SetInterpolationMode(gPreviewW <= 64 ? InterpolationModeNearestNeighbor : InterpolationModeHighQualityBicubic);
+                ig.DrawImage(gPreviewImg, (int)ir.left, (int)ir.top, dw, dh);
+                SelectObject(dc, gFontUI);
+                SetTextColor(dc, t.muted);
+                std::wstring info = docName() + L"  (" + std::to_wstring(gPreviewW) + L"\u00D7" + std::to_wstring(gPreviewH) + L" \u00B7 " + fmtBytes(ed.fileSizeBytes) + L")";
+                RECT tr{er.left + dpx(20), frame.bottom + dpx(12), er.right - dpx(20), frame.bottom + dpx(36)};
+                DrawTextW(dc, info.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             }
             else
             {
-                drawScriptLine(dc, ln, drawX0, textY, t, codeX, rowRight, ed.lang);
+                int isz = dpx(44);
+                drawFileIcon(dc, docName(), false, false, cx - isz / 2, cy - dpx(66), isz, t, false);
+                SelectObject(dc, gFontBold);
+                SetTextColor(dc, t.text);
+                std::wstring hdr = docName() + L"  (" + fmtBytes(ed.fileSizeBytes) + L")";
+                RECT hr{er.left + dpx(24), cy - dpx(10), er.right - dpx(24), cy + dpx(18)};
+                DrawTextW(dc, hdr.c_str(), -1, &hr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                SelectObject(dc, gFontUI);
+                SetTextColor(dc, t.muted);
+                RECT sr{er.left + dpx(24), cy + dpx(20), er.right - dpx(24), cy + dpx(44)};
+                DrawTextW(dc, ed.binReason.c_str(), -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             }
-            RestoreDC(dc, sv);
         }
-        DeleteObject(hlBr);
-        DeleteObject(guidePen);
+        else
+        {
+            // Cached per-line block-comment state: O(1) per frame after first pass!
+            if (ed.isCpp && (!ed.blockCacheValid || ed.blockAt.size() != ed.lines.size()))
+            {
+                ed.blockAt.resize(ed.lines.size());
+                bool ib = false;
+                for (size_t r = 0; r < ed.lines.size(); r++)
+                {
+                    ed.blockAt[r] = ib ? 1 : 0;
+                    const std::wstring &ln = ed.lines[r];
+                    if (ln.size() > 4000) continue;
+                    for (size_t i = 0; i + 1 < ln.size(); i++)
+                    {
+                        if (!ib && ln[i] == L'/' && ln[i + 1] == L'/') break;
+                        if (!ib && ln[i] == L'/' && ln[i + 1] == L'*') { ib = true; i++; }
+                        else if (ib && ln[i] == L'*' && ln[i + 1] == L'/') { ib = false; i++; }
+                    }
+                }
+                ed.blockCacheValid = true;
+            }
 
-        if (gSet.haloMode)
+            Pos selA, selB;
+            bool sel = hasSel();
+            if (sel) selRange(selA, selB);
+            Pos bmA{-1, -1}, bmB{-1, -1};
+            bool hasBM = ed.isCpp && gSet.bracketMatch && findMatchingBracket(ed.cur, bmA, bmB);
+            if (!gRowClipRgn) gRowClipRgn = CreateRectRgn(0, 0, 1, 1);
+            SetDCPenColor(dc, t.border);
+            HGDIOBJ guideOld = SelectObject(dc, GetStockObject(DC_PEN));
+
+            // ONE SINGLE LOOP over visual rows: line number + active highlight + indent guides + selection + code share exact y!
+            for (int vi = firstVR; vi <= lastVR; vi++)
+            {
+                const VisualRow &vr = gVisRows[vi];
+                int r = vr.line;
+                int rowTop = er.top + vi * gLineH - (int)lround(ed.scrollY);
+                int textY = rowTop + gTextPadY;
+                bool active = (r == ed.cur.row);
+                const std::wstring &ln = ed.lines[r];
+                int rowEndCol = vr.col0 + vr.len;
+                int drawX0 = codeX - vr.col0 * gCharW - (int)lround(ed.scrollX);
+
+                if (active && gSet.lineHl && !sel)
+                {
+                    RECT hl{er.left, rowTop, er.right, rowTop + gLineH};
+                    fillRectFast(dc, hl, t.lineHl);
+                }
+
+                if (gSet.indentGuides && vr.col0 == 0)
+                {
+                    int lead = 0, maxLead = std::min((int)ln.size(), firstCol + visCols);
+                    while (lead < maxLead && ln[lead] == L' ') lead++;
+                    for (int col = gSet.tabSize; col < lead; col += gSet.tabSize)
+                    {
+                        int gx = codeX + col * gCharW - (int)lround(ed.scrollX);
+                        if (gx < codeX) continue;
+                        MoveToEx(dc, gx, rowTop, NULL);
+                        LineTo(dc, gx, rowTop + gLineH);
+                    }
+                }
+
+                if (gFindOpen && !gFindQuery.empty() && ln.size() <= 20000)
+                {
+                    size_t fp = std::min((size_t)vr.col0, ln.size());
+                    while ((fp = ln.find(gFindQuery, fp)) != std::wstring::npos && (int)fp < rowEndCol)
+                    {
+                        int fx0 = drawX0 + (int)fp * gCharW;
+                        if (fx0 > er.right) break;
+                        int fx1 = drawX0 + std::min(rowEndCol, (int)(fp + gFindQuery.size())) * gCharW;
+                        roundFill(dc, RECT{fx0, rowTop + 1, fx1, rowTop + gLineH - 1}, dpx(3), t.selBg, t.accent);
+                        fp += gFindQuery.size();
+                    }
+                }
+
+                if (hasBM)
+                {
+                    for (const Pos &bp : {bmA, bmB})
+                    {
+                        if (bp.row == r && bp.col >= vr.col0 && bp.col < rowEndCol)
+                        {
+                            int bx = drawX0 + bp.col * gCharW;
+                            roundFill(dc, RECT{bx, rowTop + 1, bx + gCharW, rowTop + gLineH - 1}, dpx(2), t.lineHl, t.accent);
+                        }
+                    }
+                }
+
+                if (sel && r >= selA.row && r <= selB.row)
+                {
+                    int c0 = (r == selA.row) ? selA.col : 0;
+                    int c1 = (r == selB.row) ? selB.col : (int)ln.size();
+                    int vc0 = std::max(vr.col0, c0), vc1 = std::min(rowEndCol, c1);
+                    if (vc1 > vc0 || (r < selB.row && c1 >= rowEndCol && vc0 <= rowEndCol))
+                    {
+                        int sx0 = drawX0 + vc0 * gCharW;
+                        int sx1 = drawX0 + vc1 * gCharW;
+                        if (r < selB.row && c1 >= rowEndCol) sx1 += gCharW / 2;
+                        RECT sr{std::max(codeX, sx0), rowTop + 1, std::min((int)er.right, sx1), rowTop + gLineH - 1};
+                        if (sr.right > sr.left) roundFill(dc, sr, dpx(3), t.selBg);
+                    }
+                }
+
+                if (vr.col0 == 0)
+                {
+                    wchar_t nb[32];
+                    wsprintfW(nb, L"%d.", r + 1);
+                    SelectObject(dc, active ? gFontBold : gFontCode);
+                    SetTextColor(dc, active ? t.text : t.muted);
+                    SetTextAlign(dc, TA_RIGHT | TA_TOP);
+                    TextOutW(dc, codeX - dpx(14), textY, nb, (int)wcslen(nb));
+                }
+
+                SelectObject(dc, gFontCode);
+                SetTextAlign(dc, TA_LEFT | TA_TOP);
+                int rowRight = std::min((int)(er.right - dpx(10)), codeX + vr.len * gCharW + 1);
+                SetRectRgn(gRowClipRgn, codeX, std::max((int)er.top, rowTop), rowRight, std::min((int)er.bottom, rowTop + gLineH));
+                SelectClipRgn(dc, gRowClipRgn);
+                if (ed.lang == LANG_PLAIN || ln.size() > 4000)
+                {
+                    size_t s0 = std::min((size_t)(vr.col0 + (gSet.wordWrap ? 0 : firstCol)), ln.size());
+                    size_t maxLen = std::min((size_t)rowEndCol - std::min(s0, (size_t)rowEndCol), (size_t)visCols);
+                    if (maxLen > 0)
+                    {
+                        SetTextColor(dc, t.text);
+                        TextOutW(dc, drawX0 + (int)s0 * gCharW, textY, ln.data() + s0, (int)maxLen);
+                    }
+                }
+                else if (ed.lang == LANG_CPP)
+                {
+                    bool inBlock = (r < (int)ed.blockAt.size()) && (ed.blockAt[r] != 0);
+                    drawHighlightedLine(dc, ln, drawX0, textY, t, inBlock, codeX, rowRight);
+                }
+                else
+                {
+                    drawScriptLine(dc, ln, drawX0, textY, t, codeX, rowRight, ed.lang);
+                }
+                SelectClipRgn(dc, NULL);
+            }
+            SelectObject(dc, guideOld);
+
+            if (gSet.haloMode || gSet.haloNoise)
+            {
+                GdiFlush();
+                applyHaloPass(gBackBits, gBackW, gBackH, er.left, er.top - edPad(), er.right, er.bottom, codeX, t);
+            }
+        }
+        if (ecW > 0 && ecH > 0)
         {
             GdiFlush();
-            applyHaloPass(gBackBits, gBackW, gBackH, er.left, er.top - edPad(), er.right, er.bottom, codeX, t);
+            ensureEdCache(dc, ecW, ecH);
+            BitBlt(gEdCacheDC, 0, 0, ecW, ecH, dc, ecX, ecY, SRCCOPY);
+            gEdCacheKey = std::move(ck);
+            gEdCacheValid = true;
         }
+    }
 
-        // Sleek floating monochrome vertical scrollbar
+    // Sleek floating monochrome vertical scrollbar (drawn over cached surface!)
+    if (!flcCanvasMode && !ed.isBinary)
+    {
         int vh = std::max(1, (int)(er.bottom - er.top));
         double totalH = (double)gVisRows.size() * gLineH;
         if (totalH > vh)
         {
             int sbW = dpx(6), sbX = er.right - sbW - dpx(3);
             gEdSbTrack = {sbX - dpx(3), er.top, er.right, er.bottom};
-            double maxY = std::max(1.0, totalH - vh + gLineH * 2);
-            int thH = std::max(dpx(28), (int)(vh * (vh / (totalH + gLineH * 2))));
+            double maxY = std::max(1.0, editorMaxScrollY(vh));
+            int thH = std::max(dpx(28), (int)(vh * (vh / (totalH + std::min(std::max(0, vh - gLineH), gLineH * 4)))));
             int thY = er.top + (int)((vh - thH) * std::max(0.0, std::min(1.0, ed.scrollY / maxY)));
             gEdSbThumb = {sbX, thY, sbX + sbW, thY + thH};
             Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -2908,10 +3224,8 @@ static void paint(HDC hdc, int w, int h)
     gExpSbTrack = gExpSbThumb = {0, 0, 0, 0};
     if (gExpOpen && !gExpRoot.empty() && gExpRect.right > gExpRect.left)
     {
-        HBRUSH eb = CreateSolidBrush(t.bgWindow);
         RECT ef{gExpRect.left, topBarH(), gExpRect.right, gExpRect.bottom};
-        FillRect(dc, &ef, eb);
-        DeleteObject(eb);
+        fillRectFast(dc, ef, t.bgWindow);
 
         SelectObject(dc, gFontUI);
         SetTextColor(dc, t.muted);
@@ -2973,12 +3287,12 @@ static void paint(HDC hdc, int w, int h)
         }
         RECT htr{gExpHeadRect.left + dpx(14), gExpHeadRect.top, gExpBtns[0].left - dpx(6), gExpHeadRect.bottom};
         DrawTextW(dc, L"EXPLORER", -1, &htr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        HPEN sp = CreatePen(PS_SOLID, 1, t.border);
-        HGDIOBJ osp = SelectObject(dc, sp);
+        SetDCPenColor(dc, t.border);
+        HGDIOBJ osp = SelectObject(dc, GetStockObject(DC_PEN));
         MoveToEx(dc, gExpHeadRect.left, gExpHeadRect.bottom - 1, NULL); LineTo(dc, gExpHeadRect.right, gExpHeadRect.bottom - 1);
         int sepX = (gSet.expSide == 1) ? gExpRect.left : (gExpRect.right - 1);
         MoveToEx(dc, sepX, topBarH(), NULL); LineTo(dc, sepX, gExpRect.bottom);
-        SelectObject(dc, osp); DeleteObject(sp);
+        SelectObject(dc, osp);
 
         int y0 = gExpHeadRect.bottom + dpx(4);
         gExpPromptRc = {0, 0, 0, 0};
@@ -2993,42 +3307,62 @@ static void paint(HDC hdc, int w, int h)
         const std::vector<ExpEntry> &list = (gExpPromptMode == 4 && !gExpPromptBuf.empty()) ? gExpSearchRes : gExpFlat;
         int rowH = dpx(24);
         int vis = std::max(1, (int)((gExpRect.bottom - y0) / rowH));
+        // Selected/active row fills first
         for (int i = 0; i < vis; i++)
         {
             int idx = gExpScroll + i;
             if (idx >= (int)list.size()) break;
             const auto &en = list[idx];
-            int ry = y0 + i * rowH;
             bool isCur = !en.dir && !ed.path.empty() && _wcsicmp(en.path.c_str(), ed.path.c_str()) == 0;
             bool isSel = (gExpPromptMode != 4 && idx == gExpSelIdx);
-            COLORREF rowBg = (isCur || isSel) ? t.selBg : (idx == gExpHover ? t.lineHl : t.bgWindow);
-            if (isCur || isSel || idx == gExpHover)
+            if (isCur || isSel)
             {
+                int ry = y0 + i * rowH;
                 RECT rr{gExpRect.left + (gSet.expSide == 1 ? 1 : 0), ry, gExpRect.right - (gSet.expSide == 0 ? 1 : 0), ry + rowH};
-                HBRUSH rb = CreateSolidBrush(rowBg);
-                FillRect(dc, &rr, rb);
-                DeleteObject(rb);
+                fillRectFast(dc, rr, t.selBg);
             }
-            int ix = gExpRect.left + dpx(12) + en.depth * dpx(14);
-            int cy = ry + rowH / 2;
-            if (en.dir)
+        }
+        // Single smooth sliding hover box behind Explorer icons & filenames
+        if (gExpSlide.a > 0.01f && gExpSlide.w > 1.0f)
+        {
+            Graphics sg(dc); sg.SetSmoothingMode(SmoothingModeAntiAlias);
+            sg.SetClip(Rect(gExpRect.left, y0, gExpRect.right - gExpRect.left, std::max(0, (int)(gExpRect.bottom - y0))));
+            BYTE al = (BYTE)std::min(255, (int)lroundf(gExpSlide.a * 255.0f));
+            SolidBrush sb(Color(al, GetRValue(t.lineHl), GetGValue(t.lineHl), GetBValue(t.lineHl)));
+            sg.FillRectangle(&sb, gExpSlide.x, gExpSlide.y, gExpSlide.w, gExpSlide.h);
+        }
+        {
+            Graphics expG(dc); expG.SetSmoothingMode(SmoothingModeAntiAlias);
+            SetDCPenColor(dc, t.muted);
+            for (int i = 0; i < vis; i++)
             {
-                HPEN cp = CreatePen(PS_SOLID, 1, t.muted);
-                HGDIOBJ ocp = SelectObject(dc, cp);
-                int c = dpx(3);
-                if (en.open) { MoveToEx(dc, ix - c, cy - c / 2, NULL); LineTo(dc, ix, cy + c / 2 + 1); LineTo(dc, ix + c + 1, cy - c / 2 - 1); }
-                else         { MoveToEx(dc, ix - c / 2, cy - c, NULL); LineTo(dc, ix + c / 2 + 1, cy); LineTo(dc, ix - c / 2 - 1, cy + c + 1); }
-                SelectObject(dc, ocp); DeleteObject(cp);
-            }
-            int isz = dpx(15);
-            drawFileIcon(dc, en.name, en.dir, en.open, ix + dpx(7), cy - isz / 2, isz, t, isCur || isSel);
-            SetTextColor(dc, (isCur || isSel) ? RGB(255, 255, 255) : (en.dir ? t.accent : t.text));
-            RECT tr{ix + dpx(7) + isz + dpx(6), ry, gExpRect.right - dpx(10), ry + rowH};
-            DrawTextW(dc, en.name.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            if (idx == gExpHover)
-            {
-                RECT inkRc{ix - dpx(6), ry + 1, gExpRect.right - dpx(10), ry + rowH - 1};
-                applyInkHalo(inkRc, rowBg, dpx(10), 1.3f);
+                int idx = gExpScroll + i;
+                if (idx >= (int)list.size()) break;
+                const auto &en = list[idx];
+                int ry = y0 + i * rowH;
+                bool isCur = !en.dir && !ed.path.empty() && _wcsicmp(en.path.c_str(), ed.path.c_str()) == 0;
+                bool isSel = (gExpPromptMode != 4 && idx == gExpSelIdx);
+                COLORREF rowBg = (isCur || isSel) ? t.selBg : (idx == gExpHover ? t.lineHl : t.bgWindow);
+                int ix = gExpRect.left + dpx(12) + en.depth * dpx(14);
+                int cy = ry + rowH / 2;
+                if (en.dir)
+                {
+                    HGDIOBJ ocp = SelectObject(dc, GetStockObject(DC_PEN));
+                    int c = dpx(3);
+                    if (en.open) { MoveToEx(dc, ix - c, cy - c / 2, NULL); LineTo(dc, ix, cy + c / 2 + 1); LineTo(dc, ix + c + 1, cy - c / 2 - 1); }
+                    else         { MoveToEx(dc, ix - c / 2, cy - c, NULL); LineTo(dc, ix + c / 2 + 1, cy); LineTo(dc, ix - c / 2 - 1, cy + c + 1); }
+                    SelectObject(dc, ocp);
+                }
+                int isz = dpx(15);
+                drawFileIcon(dc, en.name, en.dir, en.open, ix + dpx(7), cy - isz / 2, isz, t, isCur || isSel, &expG);
+                SetTextColor(dc, (isCur || isSel) ? RGB(255, 255, 255) : (en.dir ? t.accent : t.text));
+                RECT tr{ix + dpx(7) + isz + dpx(6), ry, gExpRect.right - dpx(10), ry + rowH};
+                DrawTextW(dc, en.name.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                if (idx == gExpHover)
+                {
+                    RECT inkRc{ix - dpx(6), ry + 1, gExpRect.right - dpx(10), ry + rowH - 1};
+                    applyInkHalo(inkRc, rowBg, dpx(10), 1.3f);
+                }
             }
         }
         // Explorer sleek monochrome scrollbar
@@ -3062,18 +3396,16 @@ static void paint(HDC hdc, int w, int h)
     // Secondary Panel (OUTPUT + live TERMINAL, zero child HWNDs, NO PROBLEMS tab)
     if (gSecOpen && gSecRect.right > gSecRect.left && gSecRect.bottom > gSecRect.top)
     {
-        HBRUSH sb = CreateSolidBrush(t.bgWindow);
-        FillRect(dc, &gSecRect, sb);
-        DeleteObject(sb);
+        fillRectFast(dc, gSecRect, t.bgWindow);
         // Header strip separators (flush with Explorer when docked Left/Right)
-        HPEN sp = CreatePen(PS_SOLID, 1, t.border);
-        HGDIOBJ osp = SelectObject(dc, sp);
+        SetDCPenColor(dc, t.border);
+        HGDIOBJ osp = SelectObject(dc, GetStockObject(DC_PEN));
         MoveToEx(dc, gSecHeadRect.left, gSecHeadRect.bottom - 1, NULL); LineTo(dc, gSecHeadRect.right, gSecHeadRect.bottom - 1);
         if (gSet.secDock == 0) { MoveToEx(dc, gSecRect.left, gSecRect.top, NULL); LineTo(dc, gSecRect.right, gSecRect.top); }
         else if (gSet.secDock == 1) { MoveToEx(dc, gSecRect.left, gSecRect.bottom - 1, NULL); LineTo(dc, gSecRect.right, gSecRect.bottom - 1); }
         else if (gSet.secDock == 2) { MoveToEx(dc, gSecRect.right - 1, gSecRect.top, NULL); LineTo(dc, gSecRect.right - 1, gSecRect.bottom); }
         else { MoveToEx(dc, gSecRect.left, gSecRect.top, NULL); LineTo(dc, gSecRect.left, gSecRect.bottom); }
-        SelectObject(dc, osp); DeleteObject(sp);
+        SelectObject(dc, osp);
 
         SelectObject(dc, gFontUI);
         static const wchar_t *tabs[2] = {L"OUTPUT", L"TERMINAL"};
@@ -3092,9 +3424,8 @@ static void paint(HDC hdc, int w, int h)
             }
             if (act)
             {
-                HBRUSH ub = CreateSolidBrush(t.accent);
                 RECT ur{gSecTabRc[ti].left + dpx(4), gSecHeadRect.bottom - dpx(2), gSecTabRc[ti].right - dpx(4), gSecHeadRect.bottom};
-                FillRect(dc, &ur, ub); DeleteObject(ub);
+                fillRectFast(dc, ur, t.accent);
                 applyInkHalo(ur, t.bgWindow, dpx(8), 0.7f);
             }
             tx = gSecTabRc[ti].right + dpx(6);
@@ -3104,16 +3435,16 @@ static void paint(HDC hdc, int w, int h)
                        gSecHeadRect.right - dpx(8), (gSecHeadRect.top + gSecHeadRect.bottom + cs) / 2};
         if (gSecHover == 2) roundFill(dc, gSecCloseRc, dpx(4), t.lineHl);
         {
-            HPEN xp = CreatePen(PS_SOLID, 1, gSecHover == 2 ? t.accent : t.muted);
-            HGDIOBJ oxp = SelectObject(dc, xp);
+            SetDCPenColor(dc, gSecHover == 2 ? t.accent : t.muted);
+            HGDIOBJ oxp = SelectObject(dc, GetStockObject(DC_PEN));
             int cx = (gSecCloseRc.left + gSecCloseRc.right) / 2, cy = (gSecCloseRc.top + gSecCloseRc.bottom) / 2, r = dpx(4);
             MoveToEx(dc, cx - r, cy - r, NULL); LineTo(dc, cx + r + 1, cy + r + 1);
             MoveToEx(dc, cx + r, cy - r, NULL); LineTo(dc, cx - r - 1, cy + r + 1);
-            SelectObject(dc, oxp); DeleteObject(xp);
+            SelectObject(dc, oxp);
         }
         if (gSecHover == 2) applyInkHalo(gSecCloseRc, t.lineHl, dpx(11), 1.45f);
 
-        // Console body
+        // Console body (zero-copy direct indexing into lines!)
         int bodyTop = gSecHeadRect.bottom + dpx(6);
         int bodyBot = gSecRect.bottom - dpx(6);
         int bodyLeft = gSecRect.left + dpx(12);
@@ -3125,31 +3456,35 @@ static void paint(HDC hdc, int w, int h)
         bool &autoSc = (gSecTab == 1) ? gTermAutoScroll : gOutAutoScroll;
         int vis = std::max(1, (bodyBot - bodyTop) / lh);
         bool showInp = (gSecTab == 1) || (gSecTab == 0 && gRunning);
-        std::vector<std::wstring> view;
-        view.reserve(lines.size() + 1);
-        for (const auto &l : lines) view.push_back(l);
-        if (showInp)
-        {
-            bool focused = (gSecFocus == (gSecTab == 1 ? 2 : 1)) && (GetFocus() == hMain);
-            std::wstring last = (gSecTab == 1 && !view.empty()) ? (view.back() + inp + (focused ? L"|" : L"")) : (inp + (focused ? L"|" : L""));
-            if (gSecTab == 1 && !view.empty()) view.back() = last;
-            else view.push_back(last);
-        }
-        int maxS = std::max(0, (int)view.size() - vis);
+        bool appendNew = showInp && !(gSecTab == 1 && !lines.empty());
+        int totalRows = (int)lines.size() + (appendNew ? 1 : 0);
+        int maxS = std::max(0, totalRows - vis);
         if (autoSc) { sc = maxS; autoSc = false; }
         sc = std::max(0, std::min(maxS, sc));
         SelectObject(dc, gFontCode);
         SetTextAlign(dc, TA_LEFT | TA_TOP);
-        int sv = SaveDC(dc);
-        IntersectClipRect(dc, bodyLeft, bodyTop, bodyRight, bodyBot);
-        for (int i = 0; i < vis && sc + i < (int)view.size(); i++)
+        if (!gRowClipRgn) gRowClipRgn = CreateRectRgn(0, 0, 1, 1);
+        SetRectRgn(gRowClipRgn, bodyLeft, bodyTop, bodyRight, bodyBot);
+        SelectClipRgn(dc, gRowClipRgn);
+        static std::wstring inpLine;
+        for (int i = 0; i < vis && sc + i < totalRows; i++)
         {
-            const std::wstring &ln = view[sc + i];
-            SetTextColor(dc, ln.rfind(L"[exit ", 0) == 0 || ln.rfind(L"[compile failed", 0) == 0 ? t.muted : t.text);
-            int y = bodyTop + i * lh;
-            if (!ln.empty()) TextOutW(dc, bodyLeft, y, ln.data(), (int)ln.size());
+            int ri = sc + i;
+            const std::wstring *pLn = (ri < (int)lines.size()) ? &lines[ri] : NULL;
+            if (showInp && ri == totalRows - 1)
+            {
+                bool focused = (gSecFocus == (gSecTab == 1 ? 2 : 1)) && (GetFocus() == hMain);
+                inpLine.clear();
+                if (!appendNew && pLn) inpLine += *pLn;
+                inpLine += inp;
+                if (focused) inpLine.push_back(L'|');
+                pLn = &inpLine;
+            }
+            if (!pLn || pLn->empty()) continue;
+            SetTextColor(dc, pLn->rfind(L"[exit ", 0) == 0 || pLn->rfind(L"[compile failed", 0) == 0 ? t.muted : t.text);
+            TextOutW(dc, bodyLeft, bodyTop + i * lh, pLn->data(), (int)pLn->size());
         }
-        RestoreDC(dc, sv);
+        SelectClipRgn(dc, NULL);
 
         if (gSecDockActive)
         {
@@ -3212,7 +3547,7 @@ static void paint(HDC hdc, int w, int h)
     if (gSettingsOpen)
     {
         int pw = std::min(dpx(620), w - dpx(40));
-        int ph = dpx(544);
+        int ph = dpx(534);
         int px = (w - pw) / 2, py = (h - ph) / 2;
         gSetPanelRc = {px, py, px + pw, py + ph};
         drawShadow(dc, gSetPanelRc, dpx(10));
@@ -3220,16 +3555,16 @@ static void paint(HDC hdc, int w, int h)
 
         SelectObject(dc, gFontBold);
         SetTextColor(dc, t.text);
-        RECT hr{px + dpx(20), py + dpx(16), px + pw - dpx(20), py + dpx(40)};
+        RECT hr{px + dpx(20), py + dpx(13), px + pw - dpx(20), py + dpx(37)};
         DrawTextW(dc, L"Settings  (Ctrl+,)", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         SelectObject(dc, gFontUI);
-        int ry = py + dpx(54), rh = dpx(38);
+        int ry = py + dpx(46), rh = dpx(32);
         auto drawRow = [&](const wchar_t *label, const wchar_t *btnTxt, int id, bool active) {
             SetTextColor(dc, t.text);
             RECT lr{px + dpx(20), ry, px + pw - dpx(155), ry + rh};
             DrawTextW(dc, label, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            RECT br{px + pw - dpx(148), ry + dpx(5), px + pw - dpx(20), ry + rh - dpx(5)};
+            RECT br{px + pw - dpx(148), ry + dpx(4), px + pw - dpx(20), ry + rh - dpx(4)};
             COLORREF fill = active ? (gSetHover == id ? RGB(255, 255, 255) : t.accent)
                                    : (gSetHover == id ? t.lineHl : t.bgEditor);
             COLORREF brd = active ? fill : t.border;
@@ -3244,12 +3579,67 @@ static void paint(HDC hdc, int w, int h)
             gSetHits.push_back({br, id});
             ry += rh;
         };
+        auto drawSlider = [&](const wchar_t *label, int valPct, int minV, int maxV, int stepV, const std::wstring &suffix, int id, int sIdx) {
+            SetTextColor(dc, t.text);
+            RECT lr{px + dpx(20), ry, px + pw - dpx(250), ry + rh};
+            DrawTextW(dc, label, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            int cy = ry + rh / 2, th = dpx(18);
+            RECT tr{px + pw - dpx(240), cy - th / 2, px + pw - dpx(66), cy + th / 2};
+            gSliderRc[sIdx] = tr;
+            int tw = std::max(1, (int)(tr.right - tr.left));
+            float frac = std::max(0.0f, std::min(1.0f, (float)(valPct - minV) / std::max(1, maxV - minV)));
+            int padK = dpx(6);
+            int kx = tr.left + padK + (int)lround(frac * std::max(1, tw - padK * 2));
+            {
+                Graphics sg(dc);
+                sg.SetSmoothingMode(SmoothingModeAntiAlias);
+                float rad = (float)th * 0.5f;
+                GraphicsPath gp;
+                addRoundRectPath(gp, (float)tr.left, (float)tr.top, (float)tw, (float)th, rad);
+                auto mixC = [](COLORREF a, COLORREF b, float f) {
+                    return Color(255, (BYTE)(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * f),
+                                      (BYTE)(GetGValue(a) + (GetGValue(b) - GetGValue(a)) * f),
+                                      (BYTE)(GetBValue(a) + (GetBValue(b) - GetBValue(a)) * f));
+                };
+                SolidBrush trBg(mixC(t.bgPanel, t.accent, 0.08f));
+                sg.FillPath(&trBg, &gp);
+                sg.SetClip(&gp);
+                SolidBrush flBg(mixC(t.bgPanel, t.accent, 0.22f));
+                sg.FillRectangle(&flBg, (float)tr.left, (float)tr.top, (float)(kx - tr.left), (float)th);
+                sg.ResetClip();
+                Pen bd(Color(36, 255, 255, 255), 1.0f);
+                sg.DrawPath(&bd, &gp);
+                // Vertical rounded-pill thumb
+                float kw = (float)dpx(10), kh = (float)dpx(15);
+                GraphicsPath kp;
+                addRoundRectPath(kp, kx - kw * 0.5f, cy - kh * 0.5f, kw, kh, kw * 0.45f);
+                SolidBrush kSh(Color(70, 0, 0, 0));
+                GraphicsPath ksp;
+                addRoundRectPath(ksp, kx - kw * 0.5f, cy - kh * 0.5f + 1.0f, kw, kh, kw * 0.45f);
+                sg.FillPath(&kSh, &ksp);
+                SolidBrush knob(Color(255, GetRValue(t.accent), GetGValue(t.accent), GetBValue(t.accent)));
+                sg.FillPath(&knob, &kp);
+            }
+            if (gSetHover == id || gSetSliderDrag == id)
+            {
+                RECT kr{kx - dpx(7), cy - dpx(9), kx + dpx(7), cy + dpx(9)};
+                applyInkHalo(kr, t.bgPanel, dpx(9), 0.7f);
+            }
+            SetTextColor(dc, t.muted);
+            std::wstring vt = std::to_wstring(valPct) + suffix;
+            RECT vr{px + pw - dpx(60), ry, px + pw - dpx(20), ry + rh};
+            DrawTextW(dc, vt.c_str(), -1, &vr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            RECT hit{tr.left - dpx(4), ry + dpx(2), tr.right + dpx(4), ry + rh - dpx(2)};
+            gSetHits.push_back({hit, id});
+            (void)stepV;
+            ry += rh;
+        };
         // Unified segmented stepper: [ value | - | + ]
         auto drawStepper = [&](const wchar_t *label, const std::wstring &valTxt, int idMinus, int idPlus) {
             SetTextColor(dc, t.text);
             RECT lr{px + dpx(20), ry, px + pw - dpx(155), ry + rh};
             DrawTextW(dc, label, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            RECT box{px + pw - dpx(148), ry + dpx(5), px + pw - dpx(20), ry + rh - dpx(5)};
+            RECT box{px + pw - dpx(148), ry + dpx(4), px + pw - dpx(20), ry + rh - dpx(4)};
             int bw = box.right - box.left, bh = box.bottom - box.top;
             int split1 = box.left + dpx(58), split2 = box.left + dpx(93);
             RECT bm{split1, box.top, split2, box.bottom};
@@ -3333,6 +3723,8 @@ static void paint(HDC hdc, int w, int h)
         drawRow(L"Caret Style", cNames[gSet.caretStyle], 10, true);
         drawRow(L"Word Wrap", gSet.wordWrap ? L"On" : L"Off", 13, gSet.wordWrap);
         drawRow(L"Halo Glow", gSet.haloMode ? L"On" : L"Off", 14, gSet.haloMode);
+        drawSlider(L"UI Glow", gSet.haloUiPct, 0, 200, 5, L"%", 31, 0);
+        drawRow(L"Film Noise", gSet.haloNoise ? L"On" : L"Off", 15, gSet.haloNoise);
         drawRow(L"Auto-Close Pairs", gSet.autoClose ? L"On" : L"Off", 5, gSet.autoClose);
         drawRow(L"Line Highlight", gSet.lineHl ? L"On" : L"Off", 6, gSet.lineHl);
         drawRow(L"Indent Guides", gSet.indentGuides ? L"On" : L"Off", 7, gSet.indentGuides);
@@ -3350,10 +3742,26 @@ static void paint(HDC hdc, int w, int h)
     {
         layoutTopBar(w);
         int th = topBarH();
-        HBRUSH tb = CreateSolidBrush(t.bgWindow);
         RECT tr{0, 0, w, th};
-        FillRect(dc, &tr, tb);
-        DeleteObject(tb);
+        fillRectFast(dc, tr, t.bgWindow);
+
+        // Shared smooth sliding pills: top-left (File/Edit/View) & top-right (Run/Settings/Min/Max/Close)
+        auto drawSlide = [&](const SlideBox &sb) {
+            if (sb.a <= 0.01f || sb.w <= 1.0f) return;
+            Graphics sg(dc); sg.SetSmoothingMode(SmoothingModeAntiAlias);
+            BYTE al = (BYTE)std::min(255, (int)lroundf(sb.a * 255.0f));
+            SolidBrush br(Color(al, GetRValue(t.lineHl), GetGValue(t.lineHl), GetBValue(t.lineHl)));
+            if (sb.r > 0.5f)
+            {
+                GraphicsPath gp;
+                addRoundRectPath(gp, sb.x, sb.y, sb.w, sb.h, std::min(sb.r, std::min(sb.w, sb.h) * 0.5f));
+                sg.FillPath(&br, &gp);
+            }
+            else
+                sg.FillRectangle(&br, sb.x, sb.y, sb.w, sb.h);
+        };
+        drawSlide(gTopLSlide);
+        drawSlide(gTopRSlide);
 
         // Menu buttons: File / Edit / View (clean left edge, no C badge)
         SelectObject(dc, gFontUI);
@@ -3361,7 +3769,6 @@ static void paint(HDC hdc, int w, int h)
         for (int i = 0; i < 3; i++)
         {
             bool hi = (gTopHover == 5 + i || gMenuOpen == i);
-            if (hi) roundFill(dc, gTopBtns[5 + i], dpx(5), t.lineHl);
             SetTextColor(dc, hi ? t.text : t.muted);
             DrawTextW(dc, mNames[i], -1, &gTopBtns[5 + i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             if (hi)
@@ -3378,11 +3785,9 @@ static void paint(HDC hdc, int w, int h)
         if (trc.right > trc.left + dpx(40))
             DrawTextW(dc, title.c_str(), -1, &trc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-        // Run & Settings buttons (flat hover fill; Halo Glow applies to icon strokes only)
-        if (gTopHover == 4) roundFill(dc, gTopBtns[4], dpx(5), t.lineHl);
-        if (gTopHover == 3) roundFill(dc, gTopBtns[3], dpx(5), t.lineHl);
+        // Run & Settings buttons (shared sliding pill behind; Halo Glow applies to icon strokes only)
         COLORREF runBg = (gTopHover == 4) ? t.lineHl : t.bgWindow;
-        COLORREF gearBg = (gTopHover == 3) ? t.lineHl : t.bgWindow;
+        COLORREF gearBg = (gTopHover == 3 || gSettingsOpen) ? t.lineHl : t.bgWindow;
         {
             Graphics tg(dc);
             tg.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -3392,42 +3797,39 @@ static void paint(HDC hdc, int w, int h)
             SolidBrush rb(Color(255, GetRValue(rcol), GetGValue(rcol), GetBValue(rcol)));
             if (gRunning) tg.FillRectangle(&rb, rx - s + 1, ry2 - s + 1, s * 2 - 2, s * 2 - 2);
             else { PointF tri[3] = {{(float)(rx - s + 1), (float)(ry2 - s)}, {(float)(rx + s), (float)ry2}, {(float)(rx - s + 1), (float)(ry2 + s)}}; tg.FillPolygon(&rb, tri, 3); }
-            // Settings gear (8 radial teeth around ring + hole)
-            int gx = (gTopBtns[3].left + gTopBtns[3].right) / 2, gy = th / 2;
+            // Precision single-path 8-tooth Settings cogwheel (transparent center hole)
+            float gx = (gTopBtns[3].left + gTopBtns[3].right) * 0.5f, gy = th * 0.5f;
             COLORREF gc = (gTopHover == 3 || gSettingsOpen) ? t.text : t.muted;
-            Color gcol(255, GetRValue(gc), GetGValue(gc), GetBValue(gc));
-            Pen gp(gcol, 1.35f);
-            float rIn = (float)dpx(3.2f), rOut = (float)dpx(6.2f), rRing = (float)dpx(4.5f);
-            for (int k = 0; k < 8; k++)
+            Pen gp(Color(255, GetRValue(gc), GetGValue(gc), GetBValue(gc)), 1.3f);
+            gp.SetLineJoin(LineJoinRound);
+            const int teeth = 8;
+            const float rIn = (float)dpx(4.8f), rOut = (float)dpx(6.7f), step = 6.2831853f / teeth;
+            PointF pts[32];
+            for (int k = 0; k < teeth; k++)
             {
-                float ang = k * 3.14159265f / 4.0f;
-                tg.DrawLine(&gp, gx + cosf(ang) * rIn, gy + sinf(ang) * rIn,
-                                 gx + cosf(ang) * rOut, gy + sinf(ang) * rOut);
+                float a = k * step;
+                pts[k * 4 + 0] = {gx + cosf(a - step * 0.30f) * rIn,  gy + sinf(a - step * 0.30f) * rIn};
+                pts[k * 4 + 1] = {gx + cosf(a - step * 0.17f) * rOut, gy + sinf(a - step * 0.17f) * rOut};
+                pts[k * 4 + 2] = {gx + cosf(a + step * 0.17f) * rOut, gy + sinf(a + step * 0.17f) * rOut};
+                pts[k * 4 + 3] = {gx + cosf(a + step * 0.30f) * rIn,  gy + sinf(a + step * 0.30f) * rIn};
             }
-            SolidBrush bgHole(Color(255, GetRValue(gearBg), GetGValue(gearBg), GetBValue(gearBg)));
-            tg.FillEllipse(&bgHole, (float)gx - rRing, (float)gy - rRing, rRing * 2.0f, rRing * 2.0f);
-            tg.DrawEllipse(&gp, (float)gx - rRing, (float)gy - rRing, rRing * 2.0f, rRing * 2.0f);
-            float rCore = (float)dpx(2.0f);
-            tg.FillEllipse(&bgHole, (float)gx - rCore, (float)gy - rCore, rCore * 2.0f, rCore * 2.0f);
-            tg.DrawEllipse(&gp, (float)gx - rCore, (float)gy - rCore, rCore * 2.0f, rCore * 2.0f);
+            GraphicsPath gear;
+            gear.AddPolygon(pts, 32);
+            tg.DrawPath(&gp, &gear);
+            float rCore = (float)dpx(2.2f);
+            tg.DrawEllipse(&gp, gx - rCore, gy - rCore, rCore * 2.0f, rCore * 2.0f);
         }
         if (gTopHover == 4 || gRunning) applyInkHalo(gTopBtns[4], runBg, dpx(12), 0.85f);
         if (gTopHover == 3 || gSettingsOpen) applyInkHalo(gTopBtns[3], gearBg, dpx(12), 1.45f);
 
         // Window controls: [min][max/restore][close]
         bool activeWin = (GetForegroundWindow() == hMain);
+        HGDIOBJ obW = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        HGDIOBJ opW = SelectObject(dc, GetStockObject(DC_PEN));
         for (int i = 0; i < 3; i++)
         {
             const RECT &rb = gTopBtns[i];
-            if (gTopHover == i)
-            {
-                HBRUSH hb = CreateSolidBrush(t.lineHl);
-                FillRect(dc, &rb, hb);
-                DeleteObject(hb);
-            }
-            COLORREF ink = (gTopHover == i) ? t.accent : (activeWin ? t.text : t.muted);
-            HPEN wp = CreatePen(PS_SOLID, 1, ink);
-            HGDIOBJ op = SelectObject(dc, wp), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            SetDCPenColor(dc, (gTopHover == i) ? t.accent : (activeWin ? t.text : t.muted));
             int cx = (rb.left + rb.right) / 2, cy = (rb.top + rb.bottom) / 2, g2 = dpx(5);
             if (i == 0) { MoveToEx(dc, cx - g2, cy, NULL); LineTo(dc, cx + g2 + 1, cy); }
             else if (i == 1)
@@ -3436,19 +3838,16 @@ static void paint(HDC hdc, int w, int h)
                 else Rectangle(dc, cx - g2, cy - g2, cx + g2 + 1, cy + g2 + 1);
             }
             else { MoveToEx(dc, cx - g2, cy - g2, NULL); LineTo(dc, cx + g2 + 1, cy + g2 + 1); MoveToEx(dc, cx + g2, cy - g2, NULL); LineTo(dc, cx - g2 - 1, cy + g2 + 1); }
-            SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(wp);
             if (gTopHover == i)
             {
                 RECT sr{rb.left + 1, rb.top + 1, rb.right - 1, rb.bottom - 1};
                 applyInkHalo(sr, t.lineHl, dpx(12), 1.45f);
             }
         }
-
         // Crisp 1px separator between topbar and editor
-        HPEN sp = CreatePen(PS_SOLID, 1, t.border);
-        HGDIOBJ osp = SelectObject(dc, sp);
+        SetDCPenColor(dc, t.border);
         MoveToEx(dc, 0, th - 1, NULL); LineTo(dc, w, th - 1);
-        SelectObject(dc, osp); DeleteObject(sp);
+        SelectObject(dc, opW); SelectObject(dc, obW);
 
         // Minimal rounded menu dropdown (if open)
         gMenuHits.clear();
@@ -3537,13 +3936,185 @@ static void paint(HDC hdc, int w, int h)
         }
     }
 
+    // Instant built-in Open File / Open Folder modal (< 5 ms; Open System Explorer falls back to RustyFiles/Explorer)
+    gPickHits.clear(); gPickQuickPaths.clear(); gPickCrumbPaths.clear();
+    if (gPickOpen)
+    {
+        int pw = std::min(dpx(660), w - dpx(48)), ph = std::min(dpx(476), h - dpx(72));
+        int px = (w - pw) / 2, py = (h - ph) / 2;
+        gPickRc = {px, py, px + pw, py + ph};
+        drawShadow(dc, gPickRc, dpx(12));
+        roundFill(dc, gPickRc, dpx(12), t.bgPanel, t.border);
+
+        SelectObject(dc, gFontBold); SetTextColor(dc, t.text);
+        RECT hr{px + dpx(20), py + dpx(14), px + pw - dpx(20), py + dpx(36)};
+        DrawTextW(dc, gPickFolder ? L"Open Folder" : L"Open File", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        // Quick-jump pills with full folder names
+        SelectObject(dc, gFontUI);
+        int qx = px + dpx(20), qy = py + dpx(42), qh = dpx(24);
+        auto addQuick = [&](const std::wstring &lbl, const std::wstring &target) {
+            if (target.empty()) return;
+            DWORD a = GetFileAttributesW(target.c_str());
+            if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return;
+            SIZE sz{}; GetTextExtentPoint32W(dc, lbl.c_str(), (int)lbl.size(), &sz);
+            int qw = sz.cx + dpx(18);
+            if (qx + qw > px + pw - dpx(20)) return;
+            RECT qr{qx, qy, qx + qw, qy + qh};
+            int id = 100 + (int)gPickQuickPaths.size();
+            bool act = (_wcsicmp(gPickDir.c_str(), target.c_str()) == 0);
+            roundFill(dc, qr, dpx(6), act ? t.selBg : (gPickBtnHover == id ? t.lineHl : t.bgEditor), t.border);
+            SetTextColor(dc, (act || gPickBtnHover == id) ? t.text : t.muted);
+            DrawTextW(dc, lbl.c_str(), -1, &qr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            gPickHits.push_back({qr, id});
+            gPickQuickPaths.push_back(target);
+            qx += qw + dpx(6);
+        };
+        wchar_t prof[MAX_PATH] = {};
+        if (GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH) > 0)
+        {
+            std::wstring hp = prof;
+            addQuick(L"Home", hp);
+            addQuick(L"Documents", hp + L"\\Documents");
+            addQuick(L"Downloads", hp + L"\\Downloads");
+            addQuick(L"Desktop", hp + L"\\Desktop");
+        }
+        DWORD dmask = GetLogicalDrives();
+        for (int i = 0; i < 26; i++)
+            if (dmask & (1u << i)) { wchar_t dl[4] = {(wchar_t)(L'A' + i), L':', L'\\', 0}; addQuick(dl, dl); }
+
+        // Notched Path bar: clickable Explorer-style breadcrumbs, or editable input with blinking caret
+        gPickPathRc = {px + dpx(20), py + dpx(82), px + pw - dpx(20), py + dpx(114)};
+        drawNotchedInput(dc, gPickPathRc, L"Path", gPickPathEdit ? gPickPathBuf : L"", gPickPathEdit, t.bgPanel, t);
+        if (gPickPathEdit)
+        {
+            if (fmod(nowSec() - gPickCaretT0, 1.0) < 0.55)
+            {
+                SelectObject(dc, gFontUI);
+                SIZE tsz{}; GetTextExtentPoint32W(dc, gPickPathBuf.c_str(), (int)gPickPathBuf.size(), &tsz);
+                int cx = std::min((int)(gPickPathRc.right - dpx(10)), (int)(gPickPathRc.left + dpx(14) + tsz.cx + dpx(1)));
+                SetDCPenColor(dc, t.text);
+                HGDIOBJ ocp = SelectObject(dc, GetStockObject(DC_PEN));
+                MoveToEx(dc, cx, gPickPathRc.top + dpx(8), NULL);
+                LineTo(dc, cx, gPickPathRc.bottom - dpx(7));
+                SelectObject(dc, ocp);
+            }
+        }
+        else
+        {
+            std::vector<std::pair<std::wstring, std::wstring>> segs;
+            std::wstring cur = gPickDir, acc;
+            size_t i = 0;
+            while (i < cur.size())
+            {
+                size_t j = cur.find_first_of(L"\\/", i);
+                std::wstring part = (j == std::wstring::npos) ? cur.substr(i) : cur.substr(i, j - i);
+                if (!part.empty())
+                {
+                    if (acc.empty()) acc = (part.size() == 2 && part[1] == L':') ? (part + L"\\") : part;
+                    else acc += (acc.back() == L'\\' ? L"" : L"\\") + part;
+                    segs.push_back({part, acc});
+                }
+                if (j == std::wstring::npos) break;
+                i = j + 1;
+            }
+            SelectObject(dc, gFontUI);
+            int maxW = (int)(gPickPathRc.right - gPickPathRc.left - dpx(24));
+            SIZE sepSz{}; GetTextExtentPoint32W(dc, L" \u203A ", 3, &sepSz);
+            int startSeg = 0;
+            auto segW = [&](int k) { SIZE s{}; GetTextExtentPoint32W(dc, segs[k].first.c_str(), (int)segs[k].first.size(), &s); return s.cx + dpx(8); };
+            int totalW = 0;
+            for (int k = (int)segs.size() - 1; k >= 0; k--)
+            {
+                int w1 = segW(k) + (k < (int)segs.size() - 1 ? sepSz.cx : 0);
+                if (totalW + w1 > maxW && k < (int)segs.size() - 1) { startSeg = k + 1; break; }
+                totalW += w1;
+            }
+            int bx = gPickPathRc.left + dpx(10);
+            int by0 = gPickPathRc.top + dpx(5), by1 = gPickPathRc.bottom - dpx(5);
+            for (int k = startSeg; k < (int)segs.size(); k++)
+            {
+                int sw = segW(k);
+                RECT sr{bx, by0, std::min((int)(gPickPathRc.right - dpx(8)), bx + sw), by1};
+                int id = 200 + (int)gPickCrumbPaths.size();
+                if (gPickBtnHover == id) roundFill(dc, sr, dpx(4), t.lineHl);
+                SetTextColor(dc, (k == (int)segs.size() - 1 || gPickBtnHover == id) ? t.text : t.muted);
+                DrawTextW(dc, segs[k].first.c_str(), -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                gPickHits.push_back({sr, id});
+                gPickCrumbPaths.push_back(segs[k].second);
+                bx = sr.right;
+                if (k + 1 < (int)segs.size() && bx + sepSz.cx < gPickPathRc.right - dpx(12))
+                {
+                    RECT srr{bx, by0, bx + sepSz.cx, by1};
+                    SetTextColor(dc, t.muted);
+                    DrawTextW(dc, L"\u203A", -1, &srr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    bx += sepSz.cx;
+                }
+            }
+        }
+
+        // Directory listing
+        gPickListRc = {px + dpx(20), py + dpx(124), px + pw - dpx(20), py + ph - dpx(56)};
+        roundFill(dc, gPickListRc, dpx(8), t.bgEditor, t.border);
+        int rowH = dpx(24), vis = std::max(1, (int)((gPickListRc.bottom - gPickListRc.top - dpx(8)) / rowH));
+        int maxS = std::max(0, (int)gPickList.size() - vis);
+        gPickScroll = std::max(0, std::min(maxS, gPickScroll));
+        if (!gRowClipRgn) gRowClipRgn = CreateRectRgn(0, 0, 1, 1);
+        SetRectRgn(gRowClipRgn, gPickListRc.left + 1, gPickListRc.top + 1, gPickListRc.right - 1, gPickListRc.bottom - 1);
+        SelectClipRgn(dc, gRowClipRgn);
+        {
+            Graphics pickG(dc); pickG.SetSmoothingMode(SmoothingModeAntiAlias);
+            for (int i = 0; i < vis; i++)
+            {
+                int idx = gPickScroll + i;
+                if (idx >= (int)gPickList.size()) break;
+                const auto &en = gPickList[idx];
+                int ry = gPickListRc.top + dpx(4) + i * rowH;
+                RECT rr{gPickListRc.left + dpx(4), ry, gPickListRc.right - dpx(10), ry + rowH};
+                if (idx == gPickSel || idx == gPickHover)
+                    roundFill(dc, rr, dpx(4), idx == gPickSel ? t.selBg : t.lineHl);
+                int isz = dpx(15);
+                drawFileIcon(dc, en.name, en.dir, false, rr.left + dpx(8), ry + (rowH - isz) / 2, isz, t, idx == gPickSel, &pickG);
+                SetTextColor(dc, idx == gPickSel ? RGB(255, 255, 255) : (en.dir ? t.accent : t.text));
+                RECT tr{rr.left + dpx(8) + isz + dpx(8), ry, rr.right - dpx(8), ry + rowH};
+                DrawTextW(dc, en.name.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            }
+        }
+        SelectClipRgn(dc, NULL);
+        if ((int)gPickList.size() > vis)
+        {
+            int sbW = dpx(5), sbX = gPickListRc.right - sbW - dpx(3);
+            int th = gPickListRc.bottom - gPickListRc.top - dpx(8);
+            int thH = std::max(dpx(22), th * vis / (int)gPickList.size());
+            int thY = gPickListRc.top + dpx(4) + (int)((th - thH) * ((double)gPickScroll / std::max(1, maxS)));
+            Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
+            GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, sbW * 0.5f);
+            SolidBrush sb(Color(90, 255, 255, 255)); sbg.FillPath(&sb, &gp);
+        }
+
+        // Footer buttons: Open System Explorer | Cancel | Open Folder / Open
+        int fy = py + ph - dpx(44), fh = dpx(30);
+        RECT bSys{px + dpx(20), fy, px + dpx(202), fy + fh};
+        RECT bOpen{px + pw - dpx(138), fy, px + pw - dpx(20), fy + fh};
+        RECT bCan{bOpen.left - dpx(88), fy, bOpen.left - dpx(8), fy + fh};
+        roundFill(dc, bSys, dpx(6), gPickBtnHover == 3 ? t.lineHl : t.bgEditor, t.border);
+        roundFill(dc, bCan, dpx(6), gPickBtnHover == 2 ? t.lineHl : t.bgEditor, t.border);
+        roundFill(dc, bOpen, dpx(6), gPickBtnHover == 1 ? RGB(255, 255, 255) : t.accent);
+        SetTextColor(dc, t.muted); DrawTextW(dc, L"Open System Explorer", -1, &bSys, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SetTextColor(dc, t.text); DrawTextW(dc, L"Cancel", -1, &bCan, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SetTextColor(dc, t.bgEditor); DrawTextW(dc, gPickFolder ? L"Open Folder" : L"Open", -1, &bOpen, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        gPickHits.push_back({bOpen, 1});
+        gPickHits.push_back({bCan, 2});
+        gPickHits.push_back({bSys, 3});
+    }
+
     // Flush 1px border when restored, borderless when maximized
     if (!IsZoomed(hMain))
     {
-        HPEN bp = CreatePen(PS_SOLID, 1, t.border);
-        HGDIOBJ op = SelectObject(dc, bp), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        SetDCPenColor(dc, t.border);
+        HGDIOBJ op = SelectObject(dc, GetStockObject(DC_PEN)), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
         Rectangle(dc, 0, 0, w, h);
-        SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(bp);
+        SelectObject(dc, op); SelectObject(dc, ob);
     }
 
     // Stamp opaque alpha on the bottom extended DWM row so it never renders white glass!
@@ -3658,10 +4229,101 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 }
             }
         }
-        // Keep painting for blink/breathe when idle (0% CPU for Solid or binary view!)
-        if (!ed.isBinary && GetFocus() == h && gSet.caretStyle != 2 && (now - gLastMoveSec) > 0.45)
-            needPaint = true;
+        // Smooth sliding hover pills (top-left, top-right, Explorer rows)
+        auto stepSlide = [&](SlideBox &sb, bool act, float tx, float ty, float tw, float th, float tr) {
+            float kP = 1.0f - expf(-24.0f * dt), kA = 1.0f - expf((act ? -24.0f : -16.0f) * dt);
+            float ox = sb.x, oy = sb.y, ow = sb.w, oh = sb.h, or_ = sb.r, oa = sb.a;
+            if (act)
+            {
+                if (!sb.init || sb.a < 0.05f) { sb.x = tx; sb.y = ty; sb.w = tw; sb.h = th; sb.r = tr; sb.init = true; }
+                else
+                {
+                    sb.x += (tx - sb.x) * kP; sb.y += (ty - sb.y) * kP;
+                    sb.w += (tw - sb.w) * kP; sb.h += (th - sb.h) * kP;
+                    sb.r += (tr - sb.r) * kP;
+                    if (fabsf(tx - sb.x) < 0.15f) sb.x = tx;
+                    if (fabsf(ty - sb.y) < 0.15f) sb.y = ty;
+                    if (fabsf(tw - sb.w) < 0.15f) sb.w = tw;
+                    if (fabsf(th - sb.h) < 0.15f) sb.h = th;
+                    if (fabsf(tr - sb.r) < 0.15f) sb.r = tr;
+                }
+                sb.a += (1.0f - sb.a) * kA;
+                if (sb.a > 0.99f) sb.a = 1.0f;
+            }
+            else
+            {
+                sb.a += (0.0f - sb.a) * kA;
+                if (sb.a < 0.01f) sb.a = 0.0f;
+            }
+            if (sb.x != ox || sb.y != oy || sb.w != ow || sb.h != oh || sb.r != or_ || sb.a != oa)
+                needPaint = true;
+        };
+        int tlIdx = (gMenuOpen >= 0) ? (5 + gMenuOpen) : ((gTopHover >= 5 && gTopHover <= 7) ? gTopHover : -1);
+        if (tlIdx >= 0)
+        {
+            const RECT &tr = gTopBtns[tlIdx];
+            stepSlide(gTopLSlide, true, (float)tr.left, (float)tr.top, (float)(tr.right - tr.left), (float)(tr.bottom - tr.top), (float)dpx(5));
+        }
+        else stepSlide(gTopLSlide, false, 0, 0, 0, 0, (float)dpx(5));
+
+        int trIdx = (gTopHover >= 0 && gTopHover <= 4) ? gTopHover : (gSettingsOpen ? 3 : -1);
+        if (trIdx >= 0)
+        {
+            const RECT &tr = gTopBtns[trIdx];
+            float rad = (trIdx == 3 || trIdx == 4) ? (float)dpx(5) : 0.0f;
+            stepSlide(gTopRSlide, true, (float)tr.left, (float)tr.top, (float)(tr.right - tr.left), (float)(tr.bottom - tr.top), rad);
+        }
+        else stepSlide(gTopRSlide, false, 0, 0, 0, 0, 0);
+
+        if (gExpOpen && !gExpRoot.empty() && gExpHover >= 0)
+        {
+            int y0 = gExpHeadRect.bottom + dpx(4) + (gExpPromptMode != 0 ? dpx(44) : 0);
+            int rowH = dpx(24);
+            int vis = std::max(1, (int)((gExpRect.bottom - y0) / rowH));
+            int rel = gExpHover - gExpScroll;
+            if (rel >= 0 && rel < vis)
+            {
+                float lx = (float)(gExpRect.left + (gSet.expSide == 1 ? 1 : 0));
+                float rx = (float)(gExpRect.right - (gSet.expSide == 0 ? 1 : 0));
+                stepSlide(gExpSlide, true, lx, (float)(y0 + rel * rowH), rx - lx, (float)rowH, 0.0f);
+            }
+            else stepSlide(gExpSlide, false, 0, 0, 0, 0, 0);
+        }
+        else stepSlide(gExpSlide, false, 0, 0, 0, 0, 0);
+
+        // Blink caret smoothly when editing the picker Path input
+        if (gPickOpen && gPickPathEdit)
+        {
+            bool curC = (fmod(now - gPickCaretT0, 1.0) < 0.55);
+            if (curC != gPickLastCaret) { gPickLastCaret = curC; needPaint = true; }
+        }
+        // Smart idle caret throttling: Solid=0 Hz, Classic blink=2 Hz, Smooth breathe=~30 Hz (caret-only dirty rect!)
+        bool edCaretVis = !ed.isBinary && !(ed.flcType != 0 && !gFlcSource) && gSecFocus == 0 &&
+                          !gPickOpen && !gSettingsOpen && !gShortcutsOpen && gMenuOpen < 0 && GetFocus() == h;
+        bool caretOnly = false;
+        double idle = now - gLastMoveSec;
+        if (!needPaint && edCaretVis && idle > 0.45)
+        {
+            if (gSet.caretStyle == 0 && (now - gLastBreathePaint) >= 0.033)
+            {
+                gLastBreathePaint = now;
+                caretOnly = true;
+            }
+            else if (gSet.caretStyle == 1)
+            {
+                bool curB = (fmod(idle - 0.45, 1.0) < 0.55);
+                if (curB != gCaretBlinkOn) { gCaretBlinkOn = curB; caretOnly = true; }
+            }
+        }
         if (needPaint)
+            InvalidateRect(h, NULL, FALSE);
+        else if (caretOnly && gEdCacheValid && gCaretLeadX >= 0.0f && fabsf(gCaretLeadX - gCaretTrailX) < 0.8f && fabsf(gCaretLeadY - gCaretTrailY) < 0.8f)
+        {
+            RECT cr2{(int)floorf(gCaretLeadX) - 3, (int)floorf(gCaretLeadY) - 3,
+                     (int)ceilf(gCaretLeadX + gCaretW) + 3, (int)ceilf(gCaretLeadY + gCaretH) + 3};
+            InvalidateRect(h, &cr2, FALSE);
+        }
+        else if (caretOnly)
             InvalidateRect(h, NULL, FALSE);
         return 0;
     }
@@ -3712,7 +4374,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
         RECT rc{}; GetClientRect(h, &rc);
-        paint(dc, rc.right, rc.bottom);
+        paint(dc, rc.right, rc.bottom, &ps.rcPaint);
         EndPaint(h, &ps);
         return 0;
     }
@@ -3875,6 +4537,52 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 if (PtInRect(&gTopBtns[5 + i], pt)) { gSettingsOpen = false; gMenuOpen = i; gMenuHover = -1; InvalidateRect(h, NULL, FALSE); return 0; }
             return 0;
         }
+        if (gPickOpen)
+        {
+            if (!PtInRect(&gPickRc, pt)) { gPickOpen = false; gPickPathEdit = false; InvalidateRect(h, NULL, FALSE); return 0; }
+            for (const auto &ph : gPickHits)
+            {
+                if (PtInRect(&ph.first, pt))
+                {
+                    if (ph.second == 1) commitPicker(gPickDir, true, true);
+                    else if (ph.second == 2) { gPickOpen = false; gPickPathEdit = false; }
+                    else if (ph.second == 3)
+                    {
+                        bool fld = gPickFolder; gPickOpen = false; gPickPathEdit = false;
+                        InvalidateRect(h, NULL, FALSE); UpdateWindow(h);
+                        std::wstring sp = pickShellPath(false, fld);
+                        if (!sp.empty()) { if (fld) openFolderRoot(sp); else loadFileByPath(sp); }
+                    }
+                    else if (ph.second >= 200 && ph.second - 200 < (int)gPickCrumbPaths.size())
+                    {
+                        gPickPathEdit = false;
+                        loadPickerDir(gPickCrumbPaths[ph.second - 200]);
+                    }
+                    else if (ph.second >= 100 && ph.second - 100 < (int)gPickQuickPaths.size())
+                    {
+                        gPickPathEdit = false;
+                        loadPickerDir(gPickQuickPaths[ph.second - 100]);
+                    }
+                    InvalidateRect(h, NULL, FALSE); return 0;
+                }
+            }
+            if (PtInRect(&gPickPathRc, pt)) { gPickPathEdit = true; gPickPathBuf = gPickDir; gPickCaretT0 = nowSec(); gPickLastCaret = true; InvalidateRect(h, NULL, FALSE); return 0; }
+            gPickPathEdit = false;
+            if (PtInRect(&gPickListRc, pt))
+            {
+                int idx = gPickScroll + (my - (gPickListRc.top + dpx(4))) / dpx(24);
+                if (idx >= 0 && idx < (int)gPickList.size())
+                {
+                    DWORD tk = GetTickCount();
+                    bool dbl = (idx == gPickLastClickIdx && (tk - gPickLastClickTick) < GetDoubleClickTime());
+                    gPickLastClickTick = tk; gPickLastClickIdx = idx;
+                    gPickSel = idx;
+                    if (dbl) commitPicker(gPickList[idx].path, gPickList[idx].dir);
+                    InvalidateRect(h, NULL, FALSE);
+                }
+            }
+            return 0;
+        }
         if (gShortcutsOpen) { gShortcutsOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
         if (gSettingsOpen)
         {
@@ -3887,11 +4595,22 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 if (PtInRect(&hit.first, pt))
                 {
+                    if (hit.second == 31)
+                    {
+                        gSetSliderDrag = 31;
+                        const RECT &tr = gSliderRc[0];
+                        double frac = std::max(0.0, std::min(1.0, (double)(mx - tr.left) / std::max(1, (int)(tr.right - tr.left))));
+                        gSet.haloUiPct = std::max(0, std::min(200, (int)lround(frac * 40.0) * 5));
+                        SetCapture(h);
+                        InvalidateRect(h, NULL, FALSE);
+                        return 0;
+                    }
                     if (hit.second == 12) { gCompEditing = true; gCompEditBuf = gSet.compiler; InvalidateRect(h, NULL, FALSE); return 0; }
                     if (gCompEditing) { gSet.compiler = gCompEditBuf; gCompilerPath = resolveCompilerPath(gSet.compiler); gCompEditing = false; }
                     if (hit.second >= 20 && hit.second <= 23) { gThemeIdx = hit.second - 20; COLORREF brd = TH().border, cap = TH().bgWindow; DwmSetWindowAttribute(h, 34, &brd, sizeof(brd)); DwmSetWindowAttribute(h, 35, &cap, sizeof(cap)); }
                     else if (hit.second == 13) { gSet.wordWrap = !gSet.wordWrap; gVisValid = false; }
                     else if (hit.second == 14) gSet.haloMode = !gSet.haloMode;
+                    else if (hit.second == 15) gSet.haloNoise = !gSet.haloNoise;
                     else if (hit.second == 2) { gFontPt = std::max(8, gFontPt - 1); rebuildFonts(); gVisValid = false; }
                     else if (hit.second == 3) { gFontPt = std::min(32, gFontPt + 1); rebuildFonts(); gVisValid = false; }
                     else if (hit.second == 4) gSet.tabSize = (gSet.tabSize == 4) ? 2 : 4;
@@ -4016,7 +4735,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (!PtInRect(&gEdSbThumb, pt))
             {
                 int vh = std::max(1, (int)(gEdSbTrack.bottom - gEdSbTrack.top));
-                double maxY = std::max(0.0, (double)gVisRows.size() * gLineH - vh + gLineH * 2);
+                double maxY = editorMaxScrollY(vh);
                 double frac = std::max(0.0, std::min(1.0, (double)(my - gEdSbTrack.top) / vh));
                 ed.scrollY = ed.targetScrollY = frac * maxY;
                 gSbGrabScroll = ed.targetScrollY;
@@ -4037,7 +4756,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     {
         int mx = GET_X_LPARAM(l), my = GET_Y_LPARAM(l);
         // Forward rapid clicks on Settings, menus, topbar, or Explorer so clicks stay 100% responsive!
-        if (gSettingsOpen || gMenuOpen >= 0 || my < topBarH() ||
+        if (gPickOpen || gSettingsOpen || gMenuOpen >= 0 || my < topBarH() ||
             (gExpOpen && !gExpRoot.empty() && PtInRect(&gExpRect, POINT{mx, my})))
             return WndProc(h, WM_LBUTTONDOWN, w, l);
         Pos p = hitTest(mx, my);
@@ -4052,6 +4771,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_MOUSEMOVE:
     {
         int mx = GET_X_LPARAM(l), my = GET_Y_LPARAM(l);
+        if (gSetSliderDrag == 31)
+        {
+            const RECT &tr = gSliderRc[0];
+            double frac = std::max(0.0, std::min(1.0, (double)(mx - tr.left) / std::max(1, (int)(tr.right - tr.left))));
+            int val = std::max(0, std::min(200, (int)lround(frac * 40.0) * 5));
+            if (gSet.haloUiPct != val) { gSet.haloUiPct = val; InvalidateRect(h, NULL, FALSE); }
+            return 0;
+        }
         if (gFlcPanning)
         {
             gFlcPanX = gFlcGrabPX + (float)(mx - gFlcGrabX);
@@ -4062,7 +4789,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             int vh = std::max(1, (int)(gEdSbTrack.bottom - gEdSbTrack.top));
             int thH = std::max(1, (int)(gEdSbThumb.bottom - gEdSbThumb.top));
-            double maxY = std::max(0.0, (double)gVisRows.size() * gLineH - vh + gLineH * 2);
+            double maxY = editorMaxScrollY(vh);
             double ny = gSbGrabScroll + (double)(my - gSbGrabY) * maxY / std::max(1, vh - thH);
             ed.scrollY = ed.targetScrollY = std::max(0.0, std::min(maxY, ny));
             InvalidateRect(h, NULL, FALSE); return 0;
@@ -4128,7 +4855,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             InvalidateRect(h, NULL, FALSE);
             return 0;
         }
-        int nh = -1, nsh = -1, nmh = -1, neh = -1, nbh = -1, nch = -1, nsb = 0, nsec = -1;
+        int nh = -1, nsh = -1, nmh = -1, neh = -1, nbh = -1, nch = -1, nsb = 0, nsec = -1, npkh = -1, npkb = -1;
         POINT pt{mx, my};
         if (gCtxOpen != 0)
         {
@@ -4143,6 +4870,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 gMenuOpen = nh - 5;
                 nmh = -1;
                 InvalidateRect(h, NULL, FALSE);
+            }
+        }
+        else if (gPickOpen && PtInRect(&gPickRc, pt))
+        {
+            for (const auto &ph : gPickHits) if (PtInRect(&ph.first, pt)) { npkb = ph.second; break; }
+            if (PtInRect(&gPickListRc, pt))
+            {
+                int idx = gPickScroll + (my - (gPickListRc.top + dpx(4))) / dpx(24);
+                if (idx >= 0 && idx < (int)gPickList.size()) npkh = idx;
             }
         }
         else if (gMenuOpen >= 0)
@@ -4172,14 +4908,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
         }
         else if (PtInRect(&gEdSbTrack, pt)) nsb = 1;
-        if (nh != gTopHover || nsh != gSetHover || nmh != gMenuHover || neh != gExpHover || nbh != gExpBtnHover || nch != gCtxHover || nsb != gSbHover || nsec != gSecHover)
+        if (nh != gTopHover || nsh != gSetHover || nmh != gMenuHover || neh != gExpHover || nbh != gExpBtnHover || nch != gCtxHover || nsb != gSbHover || nsec != gSecHover || npkh != gPickHover || npkb != gPickBtnHover)
         {
-            gTopHover = nh; gSetHover = nsh; gMenuHover = nmh; gExpHover = neh; gExpBtnHover = nbh; gCtxHover = nch; gSbHover = nsb; gSecHover = nsec;
+            gTopHover = nh; gSetHover = nsh; gMenuHover = nmh; gExpHover = neh; gExpBtnHover = nbh; gCtxHover = nch; gSbHover = nsb; gSecHover = nsec; gPickHover = npkh; gPickBtnHover = npkb;
             InvalidateRect(h, NULL, FALSE);
         }
         return 0;
     }
     case WM_LBUTTONUP:
+        if (gSetSliderDrag) { gSetSliderDrag = 0; saveSettings(); ReleaseCapture(); InvalidateRect(h, NULL, FALSE); return 0; }
         if (gFlcPanning) { gFlcPanning = false; ReleaseCapture(); return 0; }
         if (gSecResizing) { gSecResizing = false; saveSettings(); ReleaseCapture(); return 0; }
         if (gSecDockDrag)
@@ -4202,6 +4939,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     {
         int delta = GET_WHEEL_DELTA_WPARAM(w);
         POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ScreenToClient(h, &pt);
+        if (gPickOpen && PtInRect(&gPickListRc, pt))
+        {
+            int vis = std::max(1, (int)((gPickListRc.bottom - gPickListRc.top - dpx(8)) / dpx(24)));
+            int maxS = std::max(0, (int)gPickList.size() - vis);
+            gPickScroll = std::max(0, std::min(maxS, gPickScroll - (delta / 120) * 3));
+            InvalidateRect(h, NULL, FALSE);
+            return 0;
+        }
         if (gExpOpen && !gExpRoot.empty() && PtInRect(&gExpRect, pt))
         {
             int maxS = std::max(0, (int)gExpFlat.size() - 5);
@@ -4230,7 +4975,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         else
         {
             RECT cr{}; GetClientRect(h, &cr);
-            double maxY = std::max(0.0, (double)gVisRows.size() * gLineH - cr.bottom + gLineH * 2);
+            RECT er = edRect(cr.right, cr.bottom);
+            int vh = std::max(1, (int)(er.bottom - er.top));
+            double maxY = editorMaxScrollY(vh);
             ed.targetScrollY = std::max(0.0, std::min(maxY, ed.targetScrollY - (delta / 120.0) * gLineH * 3));
         }
         InvalidateRect(h, NULL, FALSE);
@@ -4246,6 +4993,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 bool onBtn = false;
                 for (int i = 0; i < 8; i++) if (PtInRect(&gTopBtns[i], pt)) { onBtn = true; break; }
                 SetCursor(LoadCursorW(NULL, onBtn ? IDC_HAND : IDC_ARROW));
+                return TRUE;
+            }
+            if (gPickOpen)
+            {
+                if (!gPickPathEdit)
+                    for (const auto &ph : gPickHits)
+                        if (PtInRect(&ph.first, pt)) { SetCursor(LoadCursorW(NULL, IDC_HAND)); return TRUE; }
+                if (PtInRect(&gPickPathRc, pt)) { SetCursor(LoadCursorW(NULL, IDC_IBEAM)); return TRUE; }
+                bool onHit = false;
+                for (const auto &ph : gPickHits) if (PtInRect(&ph.first, pt)) { onHit = true; break; }
+                if (PtInRect(&gPickListRc, pt)) onHit = true;
+                SetCursor(LoadCursorW(NULL, onHit ? IDC_HAND : IDC_ARROW));
                 return TRUE;
             }
             if (gSettingsOpen)
@@ -4316,6 +5075,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             if (gSecFocus == 1 && gRunning) gOutInput.push_back(ch);
             else if (gSecFocus == 2) gTermInput.push_back(ch);
+            InvalidateRect(h, NULL, FALSE);
+            return 0;
+        }
+        if (gPickOpen && gPickPathEdit && ch >= 32)
+        {
+            gPickPathBuf.push_back(ch);
             InvalidateRect(h, NULL, FALSE);
             return 0;
         }
@@ -4475,6 +5240,26 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             return 0;
         }
+        if (gPickOpen)
+        {
+            if (w == VK_ESCAPE) { gPickOpen = false; gPickPathEdit = false; }
+            else if (gPickPathEdit)
+            {
+                if (w == VK_BACK && !gPickPathBuf.empty()) gPickPathBuf.pop_back();
+                else if (w == VK_RETURN) { loadPickerDir(gPickPathBuf); gPickPathEdit = false; }
+            }
+            else if (w == VK_UP && gPickSel > 0) { gPickSel--; if (gPickSel < gPickScroll) gPickScroll = gPickSel; }
+            else if (w == VK_DOWN && gPickSel + 1 < (int)gPickList.size())
+            {
+                gPickSel++;
+                int vis = std::max(1, (int)((gPickListRc.bottom - gPickListRc.top - dpx(8)) / dpx(24)));
+                if (gPickSel >= gPickScroll + vis) gPickScroll = gPickSel - vis + 1;
+            }
+            else if (w == VK_BACK) loadPickerDir(parentDirOf(gPickDir));
+            else if (w == VK_RETURN && gPickSel >= 0 && gPickSel < (int)gPickList.size()) commitPicker(gPickList[gPickSel].path, gPickList[gPickSel].dir);
+            InvalidateRect(h, NULL, FALSE);
+            return 0;
+        }
         if (ctrl && w == 'K') { gShortcutsOpen = !gShortcutsOpen; gSettingsOpen = false; gMenuOpen = -1; InvalidateRect(h, NULL, FALSE); return 0; }
         if (gShortcutsOpen) { if (w == VK_ESCAPE) { gShortcutsOpen = false; InvalidateRect(h, NULL, FALSE); } return 0; }
         if (ctrl && w == VK_OEM_COMMA) { gSettingsOpen = !gSettingsOpen; gShortcutsOpen = false; gMenuOpen = -1; gCompEditing = false; gFindOpen = gGotoOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
@@ -4542,8 +5327,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (w == 'S') { saveFile(shift); return 0; }
             if (w == 'N') { pushUndo(); ed.lines = {L""}; ed.cur = ed.anc = {0, 0}; ed.path.clear(); ed.dirty = false; ed.isBinary = false; ed.isCpp = true; ed.flcType = 0; ed.lang = LANG_CPP; ed.blockCacheValid = false; ed.fileSizeBytes = 0; InvalidateRect(h, NULL, FALSE); return 0; }
             if (w == 'A') { if (!ed.isBinary) { ed.anc = {0, 0}; ed.cur = {(int)ed.lines.size() - 1, (int)ed.lines.back().size()}; InvalidateRect(h, NULL, FALSE); } return 0; }
-            if (w == 'Z' && !ed.isBinary && !ed.undo.empty()) { ed.redo.push_back({ed.lines, ed.cur, ed.anc}); auto s = ed.undo.back(); ed.undo.pop_back(); ed.lines = s.lines; ed.cur = s.cur; ed.anc = s.anc; ed.blockCacheValid = false; ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0; }
-            if (w == 'Y' && !ed.isBinary && !ed.redo.empty()) { ed.undo.push_back({ed.lines, ed.cur, ed.anc}); auto s = ed.redo.back(); ed.redo.pop_back(); ed.lines = s.lines; ed.cur = s.cur; ed.anc = s.anc; ed.blockCacheValid = false; ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0; }
+            if (w == 'Z' && !ed.isBinary && !ed.undo.empty()) { ed.redo.push_back({ed.lines, ed.cur, ed.anc}); auto s = std::move(ed.undo.back()); ed.undo.pop_back(); ed.lines = std::move(s.lines); ed.cur = s.cur; ed.anc = s.anc; ed.blockCacheValid = false; gVisValid = false; gEdVer++; ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0; }
+            if (w == 'Y' && !ed.isBinary && !ed.redo.empty()) { ed.undo.push_back({ed.lines, ed.cur, ed.anc}); auto s = std::move(ed.redo.back()); ed.redo.pop_back(); ed.lines = std::move(s.lines); ed.cur = s.cur; ed.anc = s.anc; ed.blockCacheValid = false; gVisValid = false; gEdVer++; ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0; }
             if (w == 'C' || w == 'X')
             {
                 std::wstring t = selectedText();
@@ -4687,6 +5472,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (gPipeCSInit) { DeleteCriticalSection(&gPipeCS); gPipeCSInit = false; }
         if (gBackBmp) DeleteObject(gBackBmp);
         if (gBackDC) DeleteDC(gBackDC);
+        if (gEdCacheBmp) DeleteObject(gEdCacheBmp);
+        if (gEdCacheDC) DeleteDC(gEdCacheDC);
+        if (gRowClipRgn) DeleteObject(gRowClipRgn);
         if (gFontCode) DeleteObject(gFontCode);
         if (gFontBold) DeleteObject(gFontBold);
         if (gFontUI) DeleteObject(gFontUI);
