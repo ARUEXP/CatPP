@@ -282,9 +282,13 @@ struct EdCacheKey
     std::wstring path, findQ;
     bool operator==(const EdCacheKey &o) const
     {
+        return scrollY == o.scrollY && sameExceptScrollY(o);
+    }
+    bool sameExceptScrollY(const EdCacheKey &o) const
+    {
         return w == o.w && h == o.h && el == o.el && et == o.et && er == o.er && eb == o.eb &&
                dpi == o.dpi && theme == o.theme && fontPt == o.fontPt && lhPct == o.lhPct && tabSz == o.tabSz &&
-               scrollY == o.scrollY && scrollX == o.scrollX && curR == o.curR && curC == o.curC &&
+               scrollX == o.scrollX && curR == o.curR && curC == o.curC &&
                ancR == o.ancR && ancC == o.ancC && flcType == o.flcType && fsz == o.fsz && ver == o.ver &&
                wordWrap == o.wordWrap && lineHl == o.lineHl && indentGuides == o.indentGuides &&
                bracketMatch == o.bracketMatch && haloMode == o.haloMode && haloNoise == o.haloNoise &&
@@ -1448,6 +1452,45 @@ static void clampPos(Pos &p)
 {
     p.row = std::max(0, std::min((int)ed.lines.size() - 1, p.row));
     p.col = std::max(0, std::min((int)ed.lines[p.row].size(), p.col));
+}
+static int charClass(wchar_t c)
+{
+    if (iswspace(c)) return 0;
+    if (iswalnum(c) || c == L'_') return 1;
+    return 2; // punctuation / operator
+}
+static Pos wordStepLeft(Pos p)
+{
+    if (p.col <= 0)
+        return (p.row > 0) ? Pos{p.row - 1, (int)ed.lines[p.row - 1].size()} : Pos{0, 0};
+    const std::wstring &ln = ed.lines[p.row];
+    int c = std::min(p.col, (int)ln.size());
+    while (c > 0 && charClass(ln[c - 1]) == 0) c--;
+    if (c > 0)
+    {
+        int cls = charClass(ln[c - 1]);
+        while (c > 0 && charClass(ln[c - 1]) == cls) c--;
+    }
+    return {p.row, c};
+}
+static Pos wordStepRight(Pos p)
+{
+    const std::wstring &ln = ed.lines[p.row];
+    int n = (int)ln.size();
+    if (p.col >= n)
+        return (p.row + 1 < (int)ed.lines.size()) ? Pos{p.row + 1, 0} : Pos{p.row, n};
+    int c = std::max(0, p.col);
+    int cls = charClass(ln[c]);
+    if (cls == 0)
+    {
+        while (c < n && charClass(ln[c]) == 0) c++;
+    }
+    else
+    {
+        while (c < n && charClass(ln[c]) == cls) c++;
+        while (c < n && charClass(ln[c]) == 0) c++;
+    }
+    return {p.row, c};
 }
 static bool hasSel() { return !(ed.cur == ed.anc); }
 static void selRange(Pos &a, Pos &b) { a = ed.cur; b = ed.anc; if (b < a) std::swap(a, b); }
@@ -2772,7 +2815,7 @@ static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
     }
 }
 
-static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1, int y1, const ThemeColors &t)
+static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1, int y1, const ThemeColors &t, int scrollOffY = 0)
 {
     if (!bits) return;
     x0 = std::max(0, x0); y0 = std::max(0, y0);
@@ -2867,7 +2910,7 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
     {
         int ry = y - y0;
         uint32_t *row = bits + (size_t)y * bw;
-        int ny = (y & 255) << 8;
+        int ny = ((y + scrollOffY) & 255) << 8;
         if (!doHalo)
         {
             for (int x = x0; x < x1; x++)
@@ -2935,14 +2978,12 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     int codeX = er.left + gutW;
     if (gSet.wordWrap) ed.scrollX = 0.0;
     ensureVisRows(wrapColsFor(er, gutW));
-    int firstVR = std::max(0, (int)(ed.scrollY / gLineH));
-    int lastVR = std::min((int)gVisRows.size() - 1, firstVR + (int)((er.bottom - er.top) / gLineH) + 2);
+    int firstVR = std::max(0, (int)floor((ed.scrollY - edPad()) / gLineH));
+    int lastVR = std::min((int)gVisRows.size() - 1, (int)ceil((ed.scrollY + (er.bottom - er.top)) / gLineH));
     int firstCol = std::max(0, (int)(ed.scrollX / gCharW));
     int visCols = std::max(8, (int)((er.right - codeX) / gCharW) + 4);
-    gEdSbTrack = gEdSbThumb = {0, 0, 0, 0};
 
     bool flcCanvasMode = (ed.flcType != 0 && !gFlcSource && !ed.isBinary);
-    gFlcToggleRc = {0, 0, 0, 0};
 
     // Cached editor surface (skips text layout, GDI draws, Halo blur & noise on caret blink/hover/modals!)
     int ecX = er.left, ecY = er.top - edPad(), ecW = std::max(0, (int)(er.right - er.left)), ecH = std::max(0, (int)(er.bottom - ecY));
@@ -2957,11 +2998,12 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     bool edCacheHit = (ecW > 0 && ecH > 0 && gEdCacheValid && gEdCacheW == ecW && gEdCacheH == ecH && gEdCacheKey == ck);
 
     // Caret-only dirty-rect fast path (~1.5 KB BitBlt instead of 4-8 MB full-window redraw when idle!)
+    // IMPORTANT: returns BEFORE resetting gEdSbTrack/gEdSbThumb/gFlcToggleRc so scrollbar stays grabbable!
     if (dirtyRc && edCacheHit && !ed.isBinary && !flcCanvasMode && gSecFocus == 0 &&
         !gPickOpen && !gSettingsOpen && !gShortcutsOpen && gMenuOpen < 0 && gCtxOpen == 0 &&
         !gFindOpen && !gGotoOpen && !ed.acOpen && gCaretLeadX >= 0.0f &&
         dirtyRc->right > dirtyRc->left && dirtyRc->bottom > dirtyRc->top &&
-        dirtyRc->left >= ecX && dirtyRc->top >= er.top &&
+        dirtyRc->left >= ecX && dirtyRc->top >= ecY &&
         dirtyRc->right <= er.right - dpx(12) && dirtyRc->bottom <= er.bottom - 1 &&
         dirtyRc->right - dirtyRc->left < dpx(80) && dirtyRc->bottom - dirtyRc->top < dpx(80))
     {
@@ -2986,7 +3028,9 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             {
                 Graphics g(dc);
                 g.SetSmoothingMode(SmoothingModeAntiAlias);
-                g.SetClip(Rect(std::max(rx, codeX), ry, std::max(0, (rx + rw) - std::max(rx, codeX)), rh));
+                g.SetClip(Rect(std::max(rx, codeX), std::max(ry, ecY),
+                               std::max(0, (rx + rw) - std::max(rx, codeX)),
+                               std::max(0, (ry + rh) - std::max(ry, ecY))));
                 SolidBrush hb(Color(a, GetRValue(t.text), GetGValue(t.text), GetBValue(t.text)));
                 float cw = (float)gCaretW, ch = (float)gCaretH;
                 float rad = std::min(cw * 0.5f, 1.5f);
@@ -2999,21 +3043,49 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         return;
     }
 
+    gEdSbTrack = gEdSbThumb = {0, 0, 0, 0};
+    gFlcToggleRc = {0, 0, 0, 0};
+
     if (edCacheHit)
     {
         BitBlt(dc, ecX, ecY, ecW, ecH, gEdCacheDC, 0, 0, SRCCOPY);
     }
     else
     {
-        RECT ecRc{ecX, ecY, ecX + ecW, ecY + ecH};
-        fillRectFast(dc, ecRc, t.bgEditor);
+        int scrollDy = ck.scrollY - gEdCacheKey.scrollY;
+        bool canShift = (ecW > 0 && ecH > 0 && gEdCacheValid && gEdCacheW == ecW && gEdCacheH == ecH &&
+                         !ed.isBinary && !flcCanvasMode && gEdCacheKey.sameExceptScrollY(ck) &&
+                         scrollDy != 0 && abs(scrollDy) < ecH - dpx(32));
+        int drawY0 = ecY, drawY1 = ecY + ecH;
+        if (canShift)
+        {
+            if (scrollDy > 0)
+            {
+                BitBlt(dc, ecX, ecY, ecW, ecH - scrollDy, gEdCacheDC, 0, scrollDy, SRCCOPY);
+                drawY0 = std::max(ecY, ecY + ecH - scrollDy - (gSet.haloMode ? dpx(24) : 0));
+                drawY1 = ecY + ecH;
+            }
+            else
+            {
+                int ad = -scrollDy;
+                BitBlt(dc, ecX, ecY + ad, ecW, ecH - ad, gEdCacheDC, 0, 0, SRCCOPY);
+                drawY0 = ecY;
+                drawY1 = std::min(ecY + ecH, ecY + ad + (gSet.haloMode ? dpx(24) : 0));
+            }
+            fillRectFast(dc, RECT{ecX, drawY0, ecX + ecW, drawY1}, t.bgEditor);
+        }
+        else
+        {
+            RECT ecRc{ecX, ecY, ecX + ecW, ecY + ecH};
+            fillRectFast(dc, ecRc, t.bgEditor);
+        }
         if (flcCanvasMode)
         {
             drawFlcCanvas(dc, er, t);
             if (gSet.haloMode || gSet.haloNoise)
             {
                 GdiFlush();
-                applyHaloPass(gBackBits, gBackW, gBackH, er.left, er.top - edPad(), er.right, er.bottom, t);
+                applyHaloPass(gBackBits, gBackW, gBackH, er.left, ecY, er.right, er.bottom, t, ck.scrollY);
             }
         }
         else if (ed.isBinary)
@@ -3102,17 +3174,22 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             SetDCPenColor(dc, t.border);
             HGDIOBJ guideOld = SelectObject(dc, GetStockObject(DC_PEN));
 
-            // ONE SINGLE LOOP over visual rows: line number + active highlight + indent guides + selection + code share exact y!
+            // ONE SINGLE LOOP over visual rows: line number + code share exact y AND exact vertical clip [drawY0, drawY1]!
             for (int vi = firstVR; vi <= lastVR; vi++)
             {
                 const VisualRow &vr = gVisRows[vi];
                 int r = vr.line;
-                int rowTop = er.top + vi * gLineH - (int)lround(ed.scrollY);
+                int rowTop = er.top + vi * gLineH - ck.scrollY;
+                if (rowTop + gLineH <= drawY0 || rowTop >= drawY1) continue;
                 int textY = rowTop + gTextPadY;
                 bool active = (r == ed.cur.row);
                 const std::wstring &ln = ed.lines[r];
                 int rowEndCol = vr.col0 + vr.len;
-                int drawX0 = codeX - vr.col0 * gCharW - (int)lround(ed.scrollX);
+                int drawX0 = codeX - vr.col0 * gCharW - ck.scrollX;
+                int clipT = std::max(drawY0, rowTop), clipB = std::min(drawY1, rowTop + gLineH);
+
+                SetRectRgn(gRowClipRgn, er.left, clipT, er.right, clipB);
+                SelectClipRgn(dc, gRowClipRgn);
 
                 if (active && gSet.lineHl && !sel)
                 {
@@ -3126,7 +3203,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                     while (lead < maxLead && ln[lead] == L' ') lead++;
                     for (int col = gSet.tabSize; col < lead; col += gSet.tabSize)
                     {
-                        int gx = codeX + col * gCharW - (int)lround(ed.scrollX);
+                        int gx = codeX + col * gCharW - ck.scrollX;
                         if (gx < codeX) continue;
                         MoveToEx(dc, gx, rowTop, NULL);
                         LineTo(dc, gx, rowTop + gLineH);
@@ -3186,7 +3263,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 SelectObject(dc, gFontCode);
                 SetTextAlign(dc, TA_LEFT | TA_TOP);
                 int rowRight = std::min((int)(er.right - dpx(10)), codeX + vr.len * gCharW + 1);
-                SetRectRgn(gRowClipRgn, codeX, std::max((int)er.top, rowTop), rowRight, std::min((int)er.bottom, rowTop + gLineH));
+                SetRectRgn(gRowClipRgn, codeX, clipT, rowRight, clipB);
                 SelectClipRgn(dc, gRowClipRgn);
                 if (ed.lang == LANG_PLAIN || ln.size() > 4000)
                 {
@@ -3209,12 +3286,13 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 }
                 SelectClipRgn(dc, NULL);
             }
+            SelectClipRgn(dc, NULL);
             SelectObject(dc, guideOld);
 
             if (gSet.haloMode || gSet.haloNoise)
             {
                 GdiFlush();
-                applyHaloPass(gBackBits, gBackW, gBackH, er.left, er.top - edPad(), er.right, er.bottom, t);
+                applyHaloPass(gBackBits, gBackW, gBackH, er.left, drawY0, er.right, drawY1, t, ck.scrollY);
             }
         }
         if (ecW > 0 && ecH > 0)
@@ -3235,7 +3313,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         if (totalH > vh)
         {
             int sbW = dpx(6), sbX = er.right - sbW - dpx(3);
-            gEdSbTrack = {sbX - dpx(3), er.top, er.right, er.bottom};
+            gEdSbTrack = {sbX - dpx(8), ecY, er.right, er.bottom};
             double maxY = std::max(1.0, editorMaxScrollY(vh));
             int thH = std::max(dpx(28), (int)(vh * (vh / (totalH + std::min(std::max(0, vh - gLineH), gLineH * 4)))));
             int thY = er.top + (int)((vh - thH) * std::max(0.0, std::min(1.0, ed.scrollY / maxY)));
@@ -3282,7 +3360,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         {
             Graphics g(dc);
             g.SetSmoothingMode(SmoothingModeAntiAlias);
-            g.SetClip(Rect(codeX, er.top, er.right - codeX, er.bottom - er.top));
+            g.SetClip(Rect(codeX, ecY, er.right - codeX, er.bottom - ecY));
             BYTE cr = GetRValue(t.text), cg = GetGValue(t.text), cb = GetBValue(t.text);
             float lx = gCaretLeadX, ly = gCaretLeadY;
             float rx = gCaretTrailX, ry = gCaretTrailY;
@@ -4282,8 +4360,8 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         SelectObject(dc, op); SelectObject(dc, ob);
     }
 
-    // Stamp opaque alpha on the bottom extended DWM row so it never renders white glass!
-    if (gBackBits && w > 0 && h > 0)
+    // Stamp opaque alpha on the bottom extended DWM row only when restored (no DWM glass when maximized!)
+    if (!IsZoomed(hMain) && gBackBits && w > 0 && h > 0)
     {
         GdiFlush();
         uint32_t *row = gBackBits + (size_t)(h - 1) * w;
@@ -4351,17 +4429,20 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         gLastTickSec = now;
         bool needPaint = false;
 
-        // Smooth scroll easing
+        // Smooth scroll easing (only repaint when rounded pixel row shifts, keep caret locked to its line!)
         double sd = ed.targetScrollY - ed.scrollY;
-        if (fabs(sd) > 0.25)
+        if (fabs(sd) > 0.25 || ed.scrollY != ed.targetScrollY)
         {
-            ed.scrollY += sd * (1.0 - exp(-22.0 * dt));
-            needPaint = true;
-        }
-        else if (ed.scrollY != ed.targetScrollY)
-        {
-            ed.scrollY = ed.targetScrollY;
-            needPaint = true;
+            double prevSY = ed.scrollY;
+            if (fabs(sd) > 0.25) ed.scrollY += sd * (1.0 - exp(-22.0 * dt));
+            else ed.scrollY = ed.targetScrollY;
+            int prevPx = (int)lround(prevSY), curPx = (int)lround(ed.scrollY);
+            if (curPx != prevPx)
+            {
+                float dsy = (float)(curPx - prevPx);
+                if (gCaretLeadY >= 0.0f) { gCaretLeadY -= dsy; gCaretTrailY -= dsy; gCaretTY -= dsy; }
+                needPaint = true;
+            }
         }
 
         // Hyprland dual-edge caret spring
@@ -4988,8 +5069,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             int vh = std::max(1, (int)(gEdSbTrack.bottom - gEdSbTrack.top));
             int thH = std::max(1, (int)(gEdSbThumb.bottom - gEdSbThumb.top));
             double maxY = editorMaxScrollY(vh);
+            double prevSY = ed.scrollY;
             double ny = gSbGrabScroll + (double)(my - gSbGrabY) * maxY / std::max(1, vh - thH);
             ed.scrollY = ed.targetScrollY = std::max(0.0, std::min(maxY, ny));
+            float dsy = (float)((int)lround(ed.scrollY) - (int)lround(prevSY));
+            if (dsy != 0.0f && gCaretLeadY >= 0.0f) { gCaretLeadY -= dsy; gCaretTrailY -= dsy; gCaretTY -= dsy; }
             InvalidateRect(h, NULL, FALSE); return 0;
         }
         if (gExpSbDrag)
@@ -5253,7 +5337,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_CHAR:
     {
         wchar_t ch = (wchar_t)w;
-        if (ch < 32) return 0;
+        if (ch < 32 || ch == 127) return 0; // block Ctrl+Backspace DEL (0x7F)!
         if (gCtxOpen != 0 || gMenuOpen >= 0 || gShortcutsOpen) return 0;
         if (gPickOpen)
         {
@@ -5572,31 +5656,38 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (w == VK_OEM_2) { toggleComment(); InvalidateRect(h, NULL, FALSE); return 0; }
             if (w == VK_LEFT)
             {
-                auto &ln = ed.lines[ed.cur.row];
-                if (ed.cur.col == 0 && ed.cur.row > 0) { ed.cur.row--; ed.cur.col = (int)ed.lines[ed.cur.row].size(); }
-                else { while (ed.cur.col > 0 && iswspace(ln[ed.cur.col - 1])) ed.cur.col--; while (ed.cur.col > 0 && (iswalnum(ln[ed.cur.col - 1]) || ln[ed.cur.col - 1] == L'_')) ed.cur.col--; }
+                if (ed.isBinary) return 0;
+                ed.cur = wordStepLeft(ed.cur);
                 if (!shift) ed.anc = ed.cur;
+                ed.acOpen = false;
                 ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0;
             }
             if (w == VK_RIGHT)
             {
-                auto &ln = ed.lines[ed.cur.row];
-                if (ed.cur.col >= (int)ln.size() && ed.cur.row + 1 < (int)ed.lines.size()) { ed.cur.row++; ed.cur.col = 0; }
-                else { while (ed.cur.col < (int)ln.size() && (iswalnum(ln[ed.cur.col]) || ln[ed.cur.col] == L'_')) ed.cur.col++; while (ed.cur.col < (int)ln.size() && iswspace(ln[ed.cur.col])) ed.cur.col++; }
+                if (ed.isBinary) return 0;
+                ed.cur = wordStepRight(ed.cur);
                 if (!shift) ed.anc = ed.cur;
+                ed.acOpen = false;
                 ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0;
             }
             if (w == VK_BACK)
             {
                 if (ed.isBinary) return 0;
-        pushUndo();
-                int endC = ed.cur.col;
-                auto &ln = ed.lines[ed.cur.row];
-                while (ed.cur.col > 0 && iswspace(ln[ed.cur.col - 1])) ed.cur.col--;
-                while (ed.cur.col > 0 && (iswalnum(ln[ed.cur.col - 1]) || ln[ed.cur.col - 1] == L'_')) ed.cur.col--;
-                if (ed.cur.col == endC && ed.cur.col > 0) ed.cur.col--;
-                ln.erase(ed.cur.col, endC - ed.cur.col);
-                ed.anc = ed.cur; ed.dirty = true;
+                pushUndo();
+                if (hasSel()) deleteSelection();
+                else { ed.anc = ed.cur; ed.cur = wordStepLeft(ed.cur); deleteSelection(); }
+                ed.dirty = true;
+                updateAutocomplete();
+                ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0;
+            }
+            if (w == VK_DELETE)
+            {
+                if (ed.isBinary) return 0;
+                pushUndo();
+                if (hasSel()) deleteSelection();
+                else { ed.anc = ed.cur; ed.cur = wordStepRight(ed.cur); deleteSelection(); }
+                ed.dirty = true;
+                updateAutocomplete();
                 ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0;
             }
         }
