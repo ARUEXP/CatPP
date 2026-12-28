@@ -2,28 +2,14 @@
 101 RCDATA "GoogleSansCode-Var.ttf"
 102 RCDATA "GoogleSansCode-Var-Italic.ttf"
 103 RCDATA "SpaceGrotesk-VariableFont_wght.ttf"
-226 RCDATA "icons\\folder.svg"
-227 RCDATA "icons\\folder-problem.svg"
-230 RCDATA "icons\\minus-minimize.svg"
-231 RCDATA "icons\\plus-maximize.svg"
-232 RCDATA "icons\\question-mark.svg"
-234 RCDATA "icons\\run.svg"
-235 RCDATA "icons\\search.svg"
-236 RCDATA "icons\\search-file.svg"
-237 RCDATA "icons\\warning-triangle.svg"
-239 RCDATA "icons\\xmark-close.svg"
-240 RCDATA "icons\\file-saved.svg"
-241 RCDATA "icons\\file-unsaved.svg"
-242 RCDATA "icons\\output-toggle.svg"
-243 RCDATA "icons\\file-cpp.svg"
-244 RCDATA "icons\\file-h.svg"
-245 RCDATA "icons\\file-hlsl.svg"
-246 RCDATA "icons\\file-glsl.svg"
-247 RCDATA "icons\\file-txt.svg"
-248 RCDATA "icons\\file-md.svg"
-249 RCDATA "icons\\file-generic.svg"
-250 RCDATA "icons\\folder-fill.svg"
-251 RCDATA "icons\\folder-up.svg"
+// Icons moved to the Material Symbols Rounded font: the explorer, tab and
+// toolbar glyphs are drawn from this font (see MSYM_MAP in main.cpp), so
+// the old icons\*.svg assets are no longer needed at build time.
+// 104 carries a small subset holding only the codepoints CatPP uses - it is
+// the fallback for a bare CatPP.exe. A full MaterialSymbolsRounded.ttf next
+// to the exe is preferred at runtime, so new glyphs need no rebuild.
+104 RCDATA "MaterialSymbolsRounded-subset.ttf"
+
 111 RCDATA "busybox64.exe"
 
 1 VERSIONINFO

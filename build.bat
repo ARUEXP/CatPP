@@ -7,6 +7,7 @@ rem  CatPP build script
 rem
 rem    build.bat         compile main.cpp -> CatPP.exe
 rem    build.bat res     rebuild app.o only (windres from app.rc)
+rem    build.bat release build and stage portable release\ folder
 rem
 rem  Compiler path is read from gpp_path.txt, then
 rem  CatPP_gpp_path.txt, then defaults to C:\msys64\mingw64\bin
@@ -17,8 +18,9 @@ set "SRC=main.cpp"
 set "OUT=CatPP.exe"
 
 if /i "%MODE%"=="res" goto :res
+if /i "%MODE%"=="release" goto :release
 if not "%MODE%"=="" (
-  echo Usage: build.bat [res]
+  echo Usage: build.bat [res^|release]
   exit /b 1
 )
 
@@ -62,6 +64,15 @@ if errorlevel 1 (
 )
 
 echo [build] OK -^> %OUT%
+exit /b 0
+
+:release
+call "%~f0" || exit /b 1
+if not exist "release" mkdir "release"
+copy /y "%OUT%" "release\%OUT%" >nul || exit /b 1
+if exist "ftlc.exe" copy /y "ftlc.exe" "release\ftlc.exe" >nul || exit /b 1
+if exist "LICENSE" copy /y "LICENSE" "release\LICENSE" >nul || exit /b 1
+echo [build] staged portable release\
 exit /b 0
 
 :res
