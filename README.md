@@ -21,14 +21,14 @@ Grab the latest portable release from [Releases](https://github.com/ARUEXP/CatPP
 - **Single-Canvas Editor:** Line numbers, code, selection, matching brackets, indent guides, and scrollbars render on one unified Win32 DIB surface with DWM drop shadow and a flush 1px border (borderless when maximized).
 - **Smooth Motion:** Hyprland/Neovide-style elastic smear caret, smooth scrolling, font-proportional metrics (`lineHeightPct` `150%`–`200%`, default `165%`), and word wrap enabled by default.
 - **Monochrome UI + 4 Themes:** Monochrome chrome with a 4-segment pill switcher for **AMOLED**, **One Dark**, **Dark Modern** (default), and **Halo**.
-- **Halo Glow (Optional):** Toggleable in `Settings` (off by default). Adds soft two-pass halation glow around syntax-highlighted code (spilling across line numbers, keeping comments matte), cached tileable film grain, and selective hover/focus glow across UI controls.
+- **Halo Glow (Optional):** Toggleable in `Settings` (off by default). Adds soft two-pass halation glow around syntax-highlighted code (spilling across line numbers, keeping comments matte), cached tileable film grain, and subtle ink-only glow on hovered/active UI icons and text (no box glow).
 - **Syntax Highlighting & Previews:**
   - C / C++ / GLSL / HLSL, Python (`.py`), Batch (`.bat`, `.cmd`), PowerShell (`.ps1`), and Markdown (`.md`).
   - Inline image preview for `.ico`, `.png`, `.jpg`/`.jpeg`, `.bmp`, and `.gif`.
   - Fast guard for binary files and large files (`> 8 MB`).
 - **Flowcharts (`.flc1`, `.flc2`, `.flc3`):** Built-in themed `Canvas | Source` viewer with auto-fit zoom, drag-to-pan, and wheel zoom — `.flc1` (process flow), `.flc2` (mind map), and `.flc3` (decision flowchart). Works with Halo Glow.
 - **Explorer & RustyFiles Integration:**
-  - Monochrome file-type icons, drag-to-dock left/right, right-click context menus (editor & Explorer), and header actions for **New File**, **New Folder**, and **Find Files**.
+  - Monochrome file-type icons, drag-to-dock left/right, right-click context menus (editor & Explorer), and crisp round-cap header icons for **New File**, **New Folder**, and **Find Files**.
   - Clicking outside the inline **New file** / **New folder** / **Rename** input cancels it.
   - Uses COM `IFileOpenDialog` / `IFileSaveDialog` so custom shell dialog hooks like RustyFiles work natively.
 - **Compiler & Secondary Panel (`OUTPUT` + `TERMINAL`):**
@@ -71,7 +71,7 @@ cd CatPP
 build.bat release
 ```
 
-`build.bat` builds directly to `release\CatPP.exe`. `build.bat release` also copies `ftlc.exe` and `LICENSE` into `release\`.
+`build.bat` builds directly to `release\CatPP.exe` (no duplicate exe at repo root). `build.bat release` also copies `ftlc.exe` and `LICENSE` into `release\`, and `build.bat res` rebuilds `app.o` from `app.rc`. Both `busybox64.exe` and `ftlc.exe` are tracked in the repo root so fresh clones build and stage cleanly with only MinGW-w64 installed.
 
 > **Note:** `ftlc.exe` is only used by CatPP at runtime to compile your C/C++ programs (MinGW `g++.exe` also works as a fallback in **Settings -> Compiler**). `build.bat` itself uses MinGW-w64.
 
