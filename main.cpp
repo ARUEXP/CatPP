@@ -5703,8 +5703,6 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR lpCmdLine, int)
     HRESULT comHr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     GdiplusStartupInput gi; GdiplusStartup(&gGdiToken, &gi, NULL);
     loadEmbeddedFont(101); // Google Sans Code Regular
-    loadEmbeddedFont(102); // Google Sans Code Italic
-    loadEmbeddedFont(103); // Space Grotesk
     loadEmbeddedFont(104); // Material Symbols Rounded subset
     loadSettings();
     rebuildFonts();

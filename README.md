@@ -28,10 +28,13 @@ Grab the latest portable release from [Releases](https://github.com/ARUEXP/CatPP
   - Fast guard for binary files and large files (`> 8 MB`).
 - **Flowcharts (`.flc1`, `.flc2`, `.flc3`):** Built-in themed `Canvas | Source` viewer with auto-fit zoom, drag-to-pan, and wheel zoom — `.flc1` (process flow), `.flc2` (mind map), and `.flc3` (decision flowchart). Works with Halo Glow.
 - **Instant File/Folder Picker & Explorer:**
-  - Built-in monochrome **Open File** (`Ctrl+O`) / **Open Folder** (`Ctrl+Shift+O`) modal with full quick-jump folder names (`Home`, `Documents`, `Downloads`, `Desktop`, drives), clickable Explorer-style breadcrumb `Path` bar (pointer cursor on hover, blinking caret on edit), and an **Open System Explorer** fallback to COM `IFileOpenDialog` / `IFileSaveDialog` (RustyFiles-compatible).
-  - Monochrome file-type icons, smooth sliding hover pills, drag-to-dock left/right, right-click context menus (editor & Explorer), and crisp round-cap header icons for **New File**, **New Folder**, and **Find Files**.
+  - Built-in monochrome **Open File** (`Ctrl+O`) / **Open Folder** (`Ctrl+Shift+O`) modal with full quick-jump folder names (`Home`, `Documents`, `Downloads`, `Desktop`, drives), clickable Explorer-style breadcrumb `Path` bar (pointer cursor on hover, immediate blinking caret on edit), and an **Open System Explorer** fallback to COM `IFileOpenDialog` / `IFileSaveDialog` (RustyFiles-compatible).
+  - Single-clicking a subfolder selects and opens it on **Open Folder**; entering a folder leaves no row pre-selected so **Open Folder** falls back to the current directory (clicking empty list space clears the selection).
+  - Monochrome file-type icons, smooth sliding hover pills, drag-to-dock left/right, right-click context menus (editor & Explorer), drive-root (`C:\`) support, and crisp round-cap header icons for **New File**, **New Folder**, and **Find Files**.
   - Clicking outside the inline **New file** / **New folder** / **Rename** input cancels it.
-- **Fast & Lean:** Editor surface caching, caret-only dirty-rect idle repaints (~1% CPU with Halo Glow + smooth breathing caret), stock `DC_BRUSH`/`DC_PEN` rendering, fixed-point integer halo upsampling, and `-O3` dead-section stripping (~2.7 MB standalone binary).
+- **Fast, Lean & Hardened:**
+  - Editor surface caching, caret-only dirty-rect idle repaints (`0.00%–3.13%` CPU with Halo Glow + smooth breathing caret), stock `DC_BRUSH`/`DC_PEN` rendering, fixed-point integer halo upsampling, and `-O3` dead-section stripping (`~2.3 MB` standalone binary after removing unused embedded fonts).
+  - Zero-warning build under `-Wall -Wextra -Wshadow -Wformat=2 -Werror`, race-free compile/run thread tracking, save write verification + Save As language refresh, UTF-8 with ANSI (`CP_ACP`) fallback, global hotkeys active even when `OUTPUT`/`TERMINAL` has focus, and `WM_DPICHANGED` / `WM_CAPTURECHANGED` / focus-caret handling.
 - **Compiler & Secondary Panel (`OUTPUT` + `TERMINAL`):**
   - `Ctrl+R` or `▶` compiles and runs with bundled `ftlc.exe` (or MinGW `g++.exe` fallback configured in `Settings -> Compiler`, relative paths supported).
   - Live `TERMINAL` tab (`pwsh.exe` → `powershell.exe` → `%ComSpec%`), interactive stdin, resizable, and drag-to-dock to Bottom, Top, Left, or Right.
@@ -54,7 +57,7 @@ Press `Ctrl+K` inside CatPP to view the built-in shortcuts modal.
 | `Ctrl + T` | Cycle theme (`AMOLED` → `One Dark` → `Dark Modern` → `Halo`) |
 | `Ctrl + F` / `F3` | Find / Next match |
 | `Ctrl + G` | Go to line |
-| `Ctrl + /` | Toggle comment |
+| `Ctrl + /` | Toggle comment (`//`, `#`, or `::`) |
 | `Ctrl + D` | Duplicate line |
 | `Alt + Up / Down` | Move line up / down |
 | `Ctrl + Z` / `Ctrl + Y` | Undo / Redo |

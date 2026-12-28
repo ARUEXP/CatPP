@@ -1,7 +1,5 @@
 1 ICON "logo.ico"
 101 RCDATA "GoogleSansCode-Var.ttf"
-102 RCDATA "GoogleSansCode-Var-Italic.ttf"
-103 RCDATA "SpaceGrotesk-VariableFont_wght.ttf"
 // Icons moved to the Material Symbols Rounded font: the explorer, tab and
 // toolbar glyphs are drawn from this font (see MSYM_MAP in main.cpp), so
 // the old icons\*.svg assets are no longer needed at build time.
