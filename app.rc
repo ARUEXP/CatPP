@@ -1,14 +1,5 @@
 1 ICON "logo.ico"
 101 RCDATA "GoogleSansCode-Var.ttf"
-// Icons moved to the Material Symbols Rounded font: the explorer, tab and
-// toolbar glyphs are drawn from this font (see MSYM_MAP in main.cpp), so
-// the old icons\*.svg assets are no longer needed at build time.
-// 104 carries a small subset holding only the codepoints CatPP uses - it is
-// the fallback for a bare CatPP.exe. A full MaterialSymbolsRounded.ttf next
-// to the exe is preferred at runtime, so new glyphs need no rebuild.
-104 RCDATA "MaterialSymbolsRounded-subset.ttf"
-
-111 RCDATA "busybox64.exe"
 
 1 VERSIONINFO
 FILEVERSION 14,0,0,0

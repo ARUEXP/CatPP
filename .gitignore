@@ -17,15 +17,11 @@ app.o
 compiler/
 release/compiler/
 !release/CatPP.exe
-!/busybox64.exe
 !/ftlc.exe
 
 # Local compiler paths & developer configuration
 gpp_path.txt
 CatPP_gpp_path.txt
-
-# Large full source font (subset font is tracked for builds)
-MaterialSymbolsRounded.ttf
 
 # Editor / IDE metadata
 .vscode/

@@ -33,7 +33,7 @@ Grab the latest portable release from [Releases](https://github.com/ARUEXP/CatPP
   - Monochrome file-type icons, smooth sliding hover pills, drag-to-dock left/right, right-click context menus (editor & Explorer), drive-root (`C:\`) support, and crisp round-cap header icons for **New File**, **New Folder**, and **Find Files**.
   - Clicking outside the inline **New file** / **New folder** / **Rename** input cancels it.
 - **Fast, Lean & Hardened:**
-  - Editor surface caching, caret-only dirty-rect idle repaints (`0.00%–3.13%` CPU with Halo Glow + smooth breathing caret), stock `DC_BRUSH`/`DC_PEN` rendering, fixed-point integer halo upsampling, and `-O3` dead-section stripping (`~2.3 MB` standalone binary after removing unused embedded fonts).
+  - Editor surface caching, caret-only dirty-rect idle repaints (`0.00%–3.13%` CPU with Halo Glow + smooth breathing caret), stock `DC_BRUSH`/`DC_PEN` rendering, fixed-point integer halo upsampling, and `-O3` dead-section stripping (`~1.6 MB` standalone binary after removing unused embedded assets and dead code).
   - Zero-warning build under `-Wall -Wextra -Wshadow -Wformat=2 -Werror`, race-free compile/run thread tracking, save write verification + Save As language refresh, UTF-8 with ANSI (`CP_ACP`) fallback, global hotkeys active even when `OUTPUT`/`TERMINAL` has focus, and `WM_DPICHANGED` / `WM_CAPTURECHANGED` / focus-caret handling.
 - **Compiler & Secondary Panel (`OUTPUT` + `TERMINAL`):**
   - `Ctrl+R` or `▶` compiles and runs with bundled `ftlc.exe` (or MinGW `g++.exe` fallback configured in `Settings -> Compiler`, relative paths supported).
@@ -75,7 +75,7 @@ cd CatPP
 build.bat release
 ```
 
-`build.bat` builds directly to `release\CatPP.exe` (no duplicate exe at repo root). `build.bat release` also copies `ftlc.exe` and `LICENSE` into `release\`, and `build.bat res` rebuilds `app.o` from `app.rc`. Both `busybox64.exe` and `ftlc.exe` are tracked in the repo root so fresh clones build and stage cleanly with only MinGW-w64 installed.
+`build.bat` builds directly to `release\CatPP.exe` (no duplicate exe at repo root). `build.bat release` also copies `ftlc.exe` and `LICENSE` into `release\`, and `build.bat res` rebuilds `app.o` from `app.rc`. `ftlc.exe` is tracked in the repo root so fresh clones build and stage cleanly with only MinGW-w64 installed.
 
 > **Note:** `ftlc.exe` is only used by CatPP at runtime to compile your C/C++ programs (MinGW `g++.exe` also works as a fallback in **Settings -> Compiler**). `build.bat` itself uses MinGW-w64.
 

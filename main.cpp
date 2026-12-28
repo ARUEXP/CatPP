@@ -1051,7 +1051,6 @@ static const wchar_t *flcSeedText(int ft)
         L"<Unfavorite Music?> -> [Done] : No\n";
     return L"";
 }
-static bool isCppExt(const std::wstring &e) { return langFromExt(e) == LANG_CPP; }
 static bool isImageExt(const std::wstring &e)
 {
     return e == L"ico" || e == L"png" || e == L"jpg" || e == L"jpeg" || e == L"bmp" || e == L"gif";
@@ -1389,7 +1388,6 @@ static int gutterWidth(HDC dc)
     sLines = lc; sFont = gFontPt; sDpi = gDpi;
     return sW = sz.cx + dpx(24);
 }
-static int lineCountDigits() { return std::max(2, (int)std::to_wstring(ed.lines.size()).size()); }
 
 // ---------------------------------------------------------------------------
 // Fonts & resources
@@ -2774,9 +2772,8 @@ static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
     }
 }
 
-static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1, int y1, int codeX, const ThemeColors &t)
+static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1, int y1, const ThemeColors &t)
 {
-    (void)codeX;
     if (!bits) return;
     x0 = std::max(0, x0); y0 = std::max(0, y0);
     x1 = std::min(bw, x1); y1 = std::min(bh, y1);
@@ -3016,7 +3013,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             if (gSet.haloMode || gSet.haloNoise)
             {
                 GdiFlush();
-                applyHaloPass(gBackBits, gBackW, gBackH, er.left, er.top - edPad(), er.right, er.bottom, er.left, t);
+                applyHaloPass(gBackBits, gBackW, gBackH, er.left, er.top - edPad(), er.right, er.bottom, t);
             }
         }
         else if (ed.isBinary)
@@ -3217,7 +3214,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             if (gSet.haloMode || gSet.haloNoise)
             {
                 GdiFlush();
-                applyHaloPass(gBackBits, gBackW, gBackH, er.left, er.top - edPad(), er.right, er.bottom, codeX, t);
+                applyHaloPass(gBackBits, gBackW, gBackH, er.left, er.top - edPad(), er.right, er.bottom, t);
             }
         }
         if (ecW > 0 && ecH > 0)
@@ -3748,7 +3745,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             gSetHits.push_back({br, id});
             ry += rh;
         };
-        auto drawSlider = [&](const wchar_t *label, int valPct, int minV, int maxV, int stepV, const std::wstring &suffix, int id, int sIdx) {
+        auto drawSlider = [&](const wchar_t *label, int valPct, int minV, int maxV, const std::wstring &suffix, int id, int sIdx) {
             SetTextColor(dc, t.text);
             RECT lr{px + dpx(20), ry, px + pw - dpx(250), ry + rh};
             DrawTextW(dc, label, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -3800,7 +3797,6 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             DrawTextW(dc, vt.c_str(), -1, &vr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             RECT hit{tr.left - dpx(4), ry + dpx(2), tr.right + dpx(4), ry + rh - dpx(2)};
             gSetHits.push_back({hit, id});
-            (void)stepV;
             ry += rh;
         };
         // Unified segmented stepper: [ value | - | + ]
@@ -3892,7 +3888,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         drawRow(L"Caret Style", cNames[gSet.caretStyle], 10, true);
         drawRow(L"Word Wrap", gSet.wordWrap ? L"On" : L"Off", 13, gSet.wordWrap);
         drawRow(L"Halo Glow", gSet.haloMode ? L"On" : L"Off", 14, gSet.haloMode);
-        drawSlider(L"UI Glow", gSet.haloUiPct, 0, 200, 5, L"%", 31, 0);
+        drawSlider(L"UI Glow", gSet.haloUiPct, 0, 200, L"%", 31, 0);
         drawRow(L"Film Noise", gSet.haloNoise ? L"On" : L"Off", 15, gSet.haloNoise);
         drawRow(L"Auto-Close Pairs", gSet.autoClose ? L"On" : L"Off", 5, gSet.autoClose);
         drawRow(L"Line Highlight", gSet.lineHl ? L"On" : L"Off", 6, gSet.lineHl);
@@ -5703,7 +5699,6 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR lpCmdLine, int)
     HRESULT comHr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     GdiplusStartupInput gi; GdiplusStartup(&gGdiToken, &gi, NULL);
     loadEmbeddedFont(101); // Google Sans Code Regular
-    loadEmbeddedFont(104); // Material Symbols Rounded subset
     loadSettings();
     rebuildFonts();
     gCompilerPath = resolveCompilerPath(gSet.compiler); // ftlc.exe primary, MinGW g++.exe fallback, relative OK
