@@ -426,7 +426,8 @@ static std::wstring gExpRoot;
 static bool gExpOpen = false;
 static bool gExpFocus = false;
 static std::vector<ExpEntry> gExpFlat;
-static int gExpScroll = 0, gExpHover = -1, gExpSelIdx = -1, gExpAnchorIdx = -1;
+static int gExpScroll = 0, gExpHover = -1, gExpSelIdx = -1;
+static std::wstring gExpAnchorPath;
 static double gExpScrollAnim = 0.0;
 static std::unordered_set<std::wstring> gExpSelSet;
 static bool gExpResizing = false;
@@ -1244,7 +1245,14 @@ static std::wstring expDisplayName(const std::wstring &dir)
 static void saveSettings();
 static std::wstring expKey(const std::wstring &p) { return toLowerW(normDir(p)); }
 static bool isExpSelected(const std::wstring &p) { return gExpSelSet.count(expKey(p)) != 0; }
-static void clearExpSel() { gExpSelSet.clear(); gExpSelIdx = -1; gExpAnchorIdx = -1; }
+static void clearExpSel() { gExpSelSet.clear(); gExpSelIdx = -1; gExpAnchorPath.clear(); }
+static int expFindIdxByKey(const std::vector<ExpEntry> &list, const std::wstring &key)
+{
+    if (key.empty()) return -1;
+    for (size_t i = 0; i < list.size(); i++)
+        if (expKey(list[i].path) == key) return (int)i;
+    return -1;
+}
 static void applyTheme(HWND h, int idx, bool disableHaloOnLight = true)
 {
     gThemeIdx = std::clamp(idx, 0, 4);
@@ -1311,6 +1319,34 @@ static std::wstring expTargetDir()
         if (sl != std::wstring::npos) return en.path.substr(0, sl);
     }
     return gExpRoot;
+}
+static std::wstring expRelLabel(const std::wstring &dir)
+{
+    if (dir.empty()) return L"";
+    std::wstring d = normDir(dir);
+    if (!gExpRoot.empty() && _wcsicmp(d.c_str(), gExpRoot.c_str()) == 0)
+        return expDisplayName(d);
+    if (!gExpRoot.empty() && d.size() > gExpRoot.size() + 1 &&
+        _wcsnicmp(d.c_str(), gExpRoot.c_str(), gExpRoot.size()) == 0 &&
+        (d[gExpRoot.size()] == L'\\' || d[gExpRoot.size()] == L'/'))
+        return d.substr(gExpRoot.size() + 1);
+    return expDisplayName(d);
+}
+static void syncInCursor(int owner, const std::wstring &buf, bool toEnd);
+static void startExpCreatePrompt(int mode)
+{
+    gExpPromptMode = mode;
+    gExpPromptParent = expTargetDir();
+    gExpPromptBuf.clear();
+    if (!gExpPromptParent.empty())
+    {
+        bool needOpen = false;
+        for (const auto &en : gExpFlat)
+            if (en.dir && _wcsicmp(en.path.c_str(), gExpPromptParent.c_str()) == 0 && !en.open)
+            { needOpen = true; break; }
+        if (needOpen) refreshExpKeepOpen(gExpPromptParent);
+    }
+    syncInCursor(3, gExpPromptBuf, true);
 }
 static const std::vector<ExpEntry> &expActiveList()
 {
@@ -1705,11 +1741,14 @@ static void drawNotchedInput(HDC dc, const RECT &box, const wchar_t *label,
     SIZE sz{};
     int lblLen = (int)wcslen(label);
     GetTextExtentPoint32W(dc, label, lblLen, &sz);
-    RECT notch{box.left + dpx(10), box.top - dpx(3), box.left + dpx(10) + sz.cx + dpx(8), box.top + dpx(4)};
+    int maxLblW = std::max(0, (int)(box.right - box.left - dpx(28)));
+    int drawLblW = std::min((int)sz.cx, maxLblW);
+    RECT notch{box.left + dpx(10), box.top - dpx(3), box.left + dpx(10) + drawLblW + dpx(8), box.top + dpx(4)};
     fillRectFast(dc, notch, bgFill);
     SetTextAlign(dc, TA_LEFT | TA_TOP);
     SetTextColor(dc, focused ? t.text : t.muted);
-    TextOutW(dc, box.left + dpx(14), box.top - sz.cy / 2, label, lblLen);
+    RECT lblRc{box.left + dpx(14), box.top - sz.cy / 2 - 1, box.left + dpx(14) + drawLblW + 1, box.top + sz.cy / 2 + 2};
+    DrawTextW(dc, label, lblLen, &lblRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (focused && gInCursorOwner == caretOwner && gInSelAll && !val.empty())
     {
         SIZE vsz{}; GetTextExtentPoint32W(dc, val.c_str(), (int)val.size(), &vsz);
@@ -5587,10 +5626,18 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         gExpPromptRc = {0, 0, 0, 0};
         if (gExpPromptMode != 0)
         {
-            const wchar_t *pl = (gExpPromptMode == 1) ? L"New file" : (gExpPromptMode == 2 ? L"New folder" : (gExpPromptMode == 3 ? L"Rename" : L"Find files"));
+            std::wstring plStr;
+            if (gExpPromptMode == 1 || gExpPromptMode == 2)
+            {
+                std::wstring rl = expRelLabel(gExpPromptParent);
+                if (rl.size() > 18) rl = expDisplayName(gExpPromptParent);
+                plStr = (gExpPromptMode == 1 ? L"New file in " : L"New folder in ") + rl;
+            }
+            else
+                plStr = (gExpPromptMode == 3 ? L"Rename" : L"Find files");
             RECT pb{gExpRect.left + dpx(8), y0 + dpx(8), gExpRect.right - dpx(8), y0 + dpx(36)};
             gExpPromptRc = {pb.left, pb.top - dpx(8), pb.right, pb.bottom};
-            drawNotchedInput(dc, pb, pl, gExpPromptBuf, true, t.bgWindow, t, 3);
+            drawNotchedInput(dc, pb, plStr.c_str(), gExpPromptBuf, true, t.bgWindow, t, 3);
             y0 += dpx(44);
         }
         const auto &list = expActiveList();
@@ -5607,6 +5654,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         if (!gRowClipRgn) gRowClipRgn = CreateRectRgn(0, 0, 1, 1);
         SetRectRgn(gRowClipRgn, expL, y0, expR, gExpRect.bottom);
         SelectClipRgn(dc, gRowClipRgn);
+        bool creatingInDir = (gExpPromptMode == 1 || gExpPromptMode == 2) && !gExpPromptParent.empty();
         // Selected/active row fills first
         for (int i = 0; i < vis + 2; i++)
         {
@@ -5615,11 +5663,12 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             const auto &en = list[idx];
             bool isCur = !en.dir && !ed.path.empty() && _wcsicmp(en.path.c_str(), ed.path.c_str()) == 0;
             bool isSel = isExpSelected(en.path);
-            if (isSel || isCur)
-            {
-                int ry = y0 + i * rowH - expOffY;
-                fillRectFast(dc, {expL, ry, expR, ry + rowH}, (isSel || !multiSel) ? t.selBg : t.lineHl);
-            }
+            bool isCreateDst = creatingInDir && en.dir && _wcsicmp(en.path.c_str(), gExpPromptParent.c_str()) == 0;
+            int ry = y0 + i * rowH - expOffY;
+            if (isSel || isCur || isCreateDst)
+                fillRectFast(dc, {expL, ry, expR, ry + rowH}, (isSel || (!multiSel && isCur)) ? t.selBg : t.lineHl);
+            if (isCreateDst)
+                fillRectFast(dc, {expL, ry, expL + dpx(2), ry + rowH}, t.accent);
         }
         // Single smooth sliding hover box behind Explorer icons & filenames
         if (gExpSlide.a > 0.01f && gExpSlide.w > 1.0f)
@@ -7389,7 +7438,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 {
                     gCtxExpIdx = idx;
                     std::wstring k = expKey(gExpFlat[idx].path);
-                    if (gExpSelSet.count(k) == 0) { gExpSelSet.clear(); gExpSelSet.insert(k); gExpAnchorIdx = idx; }
+                    if (gExpSelSet.count(k) == 0) { gExpSelSet.clear(); gExpSelSet.insert(k); gExpAnchorPath = k; }
                     gExpSelIdx = idx;
                 }
             }
@@ -7448,8 +7497,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                         if (gSecTab == 1) { TermTab &tb = curTerm(); tb.lines.clear(); tb.input.clear(); tb.sel = {}; tb.scroll = 0; tb.scrollAnim = 0.0; tb.followBottom = true; tb.autoScroll = true; }
                         else { gOutLines.clear(); gOutInput.clear(); gOutSel = {}; gOutScroll = 0; gOutScrollAnim = 0.0; gOutFollowBottom = true; gOutAutoScroll = true; }
                     }
-                    else if (act == 205) { gExpPromptMode = 1; gExpPromptParent = expTargetDir(); gExpPromptBuf.clear(); syncInCursor(3, gExpPromptBuf, true); }
-                    else if (act == 206) { gExpPromptMode = 2; gExpPromptParent = expTargetDir(); gExpPromptBuf.clear(); syncInCursor(3, gExpPromptBuf, true); }
+                    else if (act == 205) startExpCreatePrompt(1);
+                    else if (act == 206) startExpCreatePrompt(2);
                     else if (act == 207) refreshExpKeepOpen();
                     else if (act == 208) { gExpPromptMode = 4; gExpPromptBuf.clear(); gExpSearchRes.clear(); syncInCursor(3, gExpPromptBuf, true); }
                     else if (act >= 300 && act - 300 < (int)gTermShells.size())
@@ -7712,8 +7761,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 if (PtInRect(&gExpBtns[b], pt))
                 {
-                    if (b == 0) { gExpPromptMode = 1; gExpPromptParent = expTargetDir(); gExpPromptBuf.clear(); syncInCursor(3, gExpPromptBuf, true); }
-                    else if (b == 1) { gExpPromptMode = 2; gExpPromptParent = expTargetDir(); gExpPromptBuf.clear(); syncInCursor(3, gExpPromptBuf, true); }
+                    if (b == 0) startExpCreatePrompt(1);
+                    else if (b == 1) startExpCreatePrompt(2);
                     else { gExpPromptMode = (gExpPromptMode == 4) ? 0 : 4; gExpPromptBuf.clear(); gExpSearchRes.clear(); if (gExpPromptMode == 4) syncInCursor(3, gExpPromptBuf, true); }
                     InvalidateRect(h, NULL, FALSE);
                     return 0;
@@ -7762,12 +7811,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                         bool shiftM = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
                         std::wstring k = expKey(list[idx].path);
                         int startMin = (gExpPromptMode == 4) ? 0 : 1;
-                        if (ctrlM && shiftM && gExpAnchorIdx >= 0 && gExpAnchorIdx < (int)list.size())
+                        int ancIdx = expFindIdxByKey(list, gExpAnchorPath);
+                        if (ctrlM && shiftM && ancIdx >= 0)
                         {
                             // Smart Ctrl+Shift+Click: add range if anchor is selected (or none), else remove range.
-                            int lo = std::min(gExpAnchorIdx, idx), hi = std::max(gExpAnchorIdx, idx);
+                            int lo = std::min(ancIdx, idx), hi = std::max(ancIdx, idx);
                             if (lo != hi && lo < startMin) lo = startMin;
-                            bool addMode = gExpSelSet.empty() || isExpSelected(list[gExpAnchorIdx].path);
+                            bool addMode = gExpSelSet.empty() || isExpSelected(list[ancIdx].path);
                             for (int ri = lo; ri <= hi; ri++)
                             {
                                 std::wstring rk = expKey(list[ri].path);
@@ -7776,10 +7826,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                             }
                             gExpSelIdx = idx;
                         }
-                        else if (shiftM && gExpAnchorIdx >= 0 && gExpAnchorIdx < (int)list.size())
+                        else if (shiftM && ancIdx >= 0)
                         {
                             gExpSelSet.clear();
-                            int lo = std::min(gExpAnchorIdx, idx), hi = std::max(gExpAnchorIdx, idx);
+                            int lo = std::min(ancIdx, idx), hi = std::max(ancIdx, idx);
                             if (lo != hi && lo < startMin) lo = startMin;
                             for (int ri = lo; ri <= hi; ri++) gExpSelSet.insert(expKey(list[ri].path));
                             gExpSelIdx = idx;
@@ -7788,16 +7838,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                         {
                             if (gExpSelSet.count(k)) gExpSelSet.erase(k);
                             else gExpSelSet.insert(k);
-                            gExpSelIdx = idx; gExpAnchorIdx = idx;
+                            gExpSelIdx = idx; gExpAnchorPath = k;
                         }
                         else if (gExpPromptMode == 4)
                         {
-                            gExpSelSet.clear(); gExpSelSet.insert(k); gExpSelIdx = idx; gExpAnchorIdx = idx;
+                            gExpSelSet.clear(); gExpSelSet.insert(k); gExpSelIdx = idx; gExpAnchorPath = k;
                             loadFileByPath(list[idx].path); gExpFocus = true;
                         }
                         else
                         {
-                            gExpSelSet.clear(); gExpSelSet.insert(k); gExpSelIdx = idx; gExpAnchorIdx = idx;
+                            gExpSelSet.clear(); gExpSelSet.insert(k); gExpSelIdx = idx; gExpAnchorPath = k;
                             if (list[idx].dir) toggleExpFolder(idx);
                             else { loadFileByPath(list[idx].path); gExpFocus = true; }
                         }
@@ -8639,14 +8689,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (shift && !gExpRoot.empty())
             {
                 gExpOpen = true; gExpFocus = true; gSecFocus = 0;
-                gExpPromptMode = 2; gExpPromptParent = expTargetDir(); gExpPromptBuf.clear();
-                syncInCursor(3, gExpPromptBuf, true);
+                startExpCreatePrompt(2);
                 InvalidateRect(h, NULL, FALSE); return 0;
             }
             if (!shift && gExpOpen && gExpFocus && gExpPromptMode == 0 && !gExpRoot.empty())
             {
-                gExpPromptMode = 1; gExpPromptParent = expTargetDir(); gExpPromptBuf.clear();
-                syncInCursor(3, gExpPromptBuf, true);
+                startExpCreatePrompt(1);
                 InvalidateRect(h, NULL, FALSE); return 0;
             }
             gExpFocus = false; gSecFocus = 0; newEmptyBuffer(); InvalidateRect(h, NULL, FALSE); return 0;
@@ -8771,7 +8819,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 const auto &list = expActiveList();
                 size_t start = (gExpPromptMode == 4) ? 0 : 1;
                 for (size_t i = start; i < list.size(); i++) gExpSelSet.insert(expKey(list[i].path));
-                if (start < list.size()) { gExpSelIdx = (int)start; gExpAnchorIdx = (int)start; }
+                if (start < list.size()) { gExpSelIdx = (int)start; gExpAnchorPath = expKey(list[start].path); }
                 InvalidateRect(h, NULL, FALSE);
                 return 0;
             }
