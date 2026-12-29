@@ -176,47 +176,42 @@ if "%CHECK_ONLY%"=="1" (
 )
 
 set "MG_FIXED=0"
-if not "%MG_STATUS%"=="ok" (
-    set "MG_FIXED=1"
-    set "MG_PKG=mingw-w64-x86_64-gcc"
-    echo %MG_BIN% | findstr /i "\\ucrt64\\bin" >nul 2>&1 && set "MG_PKG=mingw-w64-ucrt-x86_64-gcc"
-    set "MG_REPAIR=0"
-    if "%MG_STATUS%"=="corrupt" set "MG_REPAIR=1"
-    call :pacman_install "%MG_PKG%" %MG_REPAIR%
-    call :find_mingw
-    set "MG_STATUS=%TOOL_STATUS%"
-    set "MG_BIN=%TOOL_BIN%"
-    set "MG_REASON=%TOOL_REASON%"
-)
+if "%MG_STATUS%"=="ok" goto :after_mg_fix
+set "MG_FIXED=1"
+set "MG_PKG=mingw-w64-x86_64-gcc"
+if defined MG_BIN echo %MG_BIN% | findstr /i "\\ucrt64\\bin" >nul 2>&1 && set "MG_PKG=mingw-w64-ucrt-x86_64-gcc"
+set "MG_REPAIR=0"
+if "%MG_STATUS%"=="corrupt" set "MG_REPAIR=1"
+call :pacman_install "%MG_PKG%" %MG_REPAIR%
+call :find_mingw
+set "MG_STATUS=%TOOL_STATUS%"
+set "MG_BIN=%TOOL_BIN%"
+set "MG_REASON=%TOOL_REASON%"
+:after_mg_fix
 
 set "CM_FIXED=0"
-if not "%CM_STATUS%"=="ok" (
-    set "CM_FIXED=1"
-    set "CM_IN_PF=0"
-    echo %CM_BIN% | findstr /i /b "%ProgramFiles%" >nul 2>&1 && set "CM_IN_PF=1"
-    if "%CM_IN_PF%"=="1" (
-        where winget >nul 2>&1
-        if not errorlevel 1 (
-            echo   [winget]  Repairing Kitware.CMake...
-            winget install --id Kitware.CMake -e --force --source winget --accept-package-agreements --accept-source-agreements
-        ) else (
-            set "CM_PKG=mingw-w64-x86_64-cmake"
-            set "CM_REPAIR=0"
-            if "%CM_STATUS%"=="corrupt" set "CM_REPAIR=1"
-            call :pacman_install "%CM_PKG%" %CM_REPAIR%
-        )
-    ) else (
-        set "CM_PKG=mingw-w64-x86_64-cmake"
-        echo %CM_BIN% | findstr /i "\\ucrt64\\bin" >nul 2>&1 && set "CM_PKG=mingw-w64-ucrt-x86_64-cmake"
-        set "CM_REPAIR=0"
-        if "%CM_STATUS%"=="corrupt" set "CM_REPAIR=1"
-        call :pacman_install "%CM_PKG%" %CM_REPAIR%
-    )
-    call :find_cmake
-    set "CM_STATUS=%TOOL_STATUS%"
-    set "CM_BIN=%TOOL_BIN%"
-    set "CM_REASON=%TOOL_REASON%"
-)
+if "%CM_STATUS%"=="ok" goto :after_cm_fix
+set "CM_FIXED=1"
+set "CM_IN_PF=0"
+if defined CM_BIN echo %CM_BIN% | findstr /i /b "%ProgramFiles%" >nul 2>&1 && set "CM_IN_PF=1"
+set "CM_REPAIR=0"
+if "%CM_STATUS%"=="corrupt" set "CM_REPAIR=1"
+if not "%CM_IN_PF%"=="1" goto :cm_pacman_fix
+where winget >nul 2>&1
+if errorlevel 1 goto :cm_pacman_fix
+echo   [winget]  Repairing Kitware.CMake...
+winget install --id Kitware.CMake -e --force --source winget --accept-package-agreements --accept-source-agreements
+goto :cm_recheck
+:cm_pacman_fix
+set "CM_PKG=mingw-w64-x86_64-cmake"
+if defined CM_BIN echo %CM_BIN% | findstr /i "\\ucrt64\\bin" >nul 2>&1 && set "CM_PKG=mingw-w64-ucrt-x86_64-cmake"
+call :pacman_install "%CM_PKG%" %CM_REPAIR%
+:cm_recheck
+call :find_cmake
+set "CM_STATUS=%TOOL_STATUS%"
+set "CM_BIN=%TOOL_BIN%"
+set "CM_REASON=%TOOL_REASON%"
+:after_cm_fix
 
 if "%MG_STATUS%"=="ok" (
     call :ensure_path "%MG_BIN%" %MG_FIXED%

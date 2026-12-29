@@ -3985,7 +3985,18 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         float cw = (float)gCaretW, ch = (float)gCaretH;
         int cvr = findVisRow(ed.cur);
         const auto &cv = gVisRows[cvr];
-        float tx = (float)(codeX + (ed.cur.col - cv.col0) * gCharW - ed.scrollX);
+        const std::wstring &cln = ed.lines[cv.line];
+        int relCol = std::max(0, std::min((int)cln.size() - cv.col0, ed.cur.col - cv.col0));
+        bool nonAscii = false;
+        for (int i = 0; i < relCol; i++) if (cln[cv.col0 + i] >= 128) { nonAscii = true; break; }
+        int advPx = relCol * gCharW;
+        if (nonAscii && relCol > 0)
+        {
+            SelectObject(dc, gFontCode);
+            SIZE csz{}; GetTextExtentPoint32W(dc, cln.data() + cv.col0, relCol, &csz);
+            advPx = (int)csz.cx;
+        }
+        float tx = (float)(codeX + advPx - ed.scrollX);
         float ty = (float)(er.top + cvr * gLineH - ed.scrollY + gCaretPadY);
         if (ed.cur.row != gPrevCurRow || ed.cur.col != gPrevCurCol)
         {
@@ -4379,6 +4390,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 inpLine.clear();
                 if (!appendNew && pLn) inpLine += *pLn;
                 inpLine += inp;
+                if (focused && !gImeComp.empty()) inpLine += gImeComp;
                 addWrapped(inpLine, pLn && isMutedLine(*pLn));
                 inpRowLast = (int)rows.size() - 1;
             }
@@ -5097,15 +5109,28 @@ static void positionImeWindow(HWND h)
 {
     HIMC himc = ImmGetContext(h);
     if (!himc) return;
-    POINT pt{0, 0};
+    LONG cx = 0, cy = 0, ch = std::max(1, gCaretH);
     if (gInCaret.tx >= 0.0f && inputCaretVisible())
-        pt = {(LONG)lroundf(gInCaret.tx), (LONG)lroundf(gInCaret.ty + gInCaret.h)};
+    {
+        cx = (LONG)lroundf(gInCaret.tx);
+        cy = (LONG)lroundf(gInCaret.ty);
+        ch = std::max(1L, (LONG)lroundf(gInCaret.h));
+    }
     else if (gCaretLeadX >= 0.0f)
-        pt = {(LONG)lroundf(gCaretLeadX), (LONG)lroundf(gCaretLeadY) + gCaretH};
+    {
+        cx = (LONG)lroundf(gCaretLeadX);
+        cy = (LONG)lroundf(gCaretLeadY);
+    }
     COMPOSITIONFORM cf{};
     cf.dwStyle = CFS_POINT;
-    cf.ptCurrentPos = pt;
+    cf.ptCurrentPos = {cx, cy + ch};
     ImmSetCompositionWindow(himc, &cf);
+    CANDIDATEFORM cdf{};
+    cdf.dwIndex = 0;
+    cdf.dwStyle = CFS_EXCLUDE;
+    cdf.ptCurrentPos = {cx, cy + ch};
+    cdf.rcArea = {cx, cy, cx + 2, cy + ch};
+    ImmSetCandidateWindow(himc, &cdf);
     ImmReleaseContext(h, himc);
 }
 static Pos hitTest(int x, int y)
@@ -6209,6 +6234,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             return TRUE;
         }
         break;
+    case WM_IME_SETCONTEXT:
+        // App draws preedit inline; hide the IME's duplicate floating composition window.
+        l &= ~ISC_SHOWUICOMPOSITIONWINDOW;
+        return DefWindowProcW(h, m, w, l);
+    case WM_IME_NOTIFY:
+        if (w == IMN_OPENCANDIDATE || w == IMN_CHANGECANDIDATE)
+            positionImeWindow(h);
+        return DefWindowProcW(h, m, w, l);
     case WM_IME_STARTCOMPOSITION:
         gImeComp.clear();
         positionImeWindow(h);
