@@ -13,6 +13,7 @@
 #include <gdiplus.h>
 #include <shellapi.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -262,7 +263,7 @@ struct Settings
     int secH = 210;         // logical px (top/bottom)
     int secW = 340;         // logical px (left/right)
     std::wstring compiler;  // empty = auto (MinGW g++.exe), supports relative like ./mingw64/bin/g++.exe
-    std::wstring compFlags; // empty = default (-std=c++17 -O2)
+    std::wstring compFlags; // empty = default (-O2, compiler default C++ standard)
     std::wstring termShell; // empty = auto (pwsh -> powershell -> cmd -> gitbash -> msys2)
     std::wstring lastFolder;
     bool pinnedSet = false;
@@ -365,6 +366,9 @@ static int modalCancelResult()
 }
 static int showAppModal(const std::wstring &text, const std::wstring &title, UINT buttons)
 {
+    AppModalState prevModal = std::move(gModal);
+    std::vector<std::pair<RECT, int>> prevHits = std::move(gModalHits);
+    gModal = {};
     gModal.active = true;
     gModal.title = title;
     gModal.text = text;
@@ -382,9 +386,13 @@ static int showAppModal(const std::wstring &text, const std::wstring &title, UIN
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    gModal.active = false;
+    int res = gModal.result;
+    wchar_t sw = gModal.swallow;
+    gModal = std::move(prevModal);
+    gModalHits = std::move(prevHits);
+    if (!gModal.active) gModal.swallow = sw;
     if (hMain) InvalidateRect(hMain, NULL, FALSE);
-    return gModal.result;
+    return res;
 }
 static int gMenuHover = -1;
 static int gTopHover = -1; // 0=min, 1=max, 2=close, 3=settings, 4=run, 5..7=menus
@@ -481,10 +489,10 @@ static bool gOutAutoScroll = true, gOutFollowBottom = true;
 static ConsoleSel gOutSel;
 static CRITICAL_SECTION gPipeCS;
 static bool gPipeCSInit = false;
-static volatile bool gClosing = false;
+static std::atomic<bool> gClosing{false};
 static uint64_t gRunGen = 0;
 static HANDLE gRunProc = NULL, gRunStdinW = NULL, gRunJob = NULL;
-static volatile bool gRunning = false;
+static std::atomic<bool> gRunning{false};
 static volatile LONG gOutMsgPending = 0, gTermMsgPending = 0;
 struct ShellOpt { std::wstring id, label, cmd, extraEnv; };
 static std::vector<ShellOpt> gTermShells;
@@ -527,6 +535,7 @@ static std::wstring joinPath(const std::wstring &dir, const std::wstring &name)
     if (dir.empty()) return name;
     return (dir.back() == L'\\' || dir.back() == L'/') ? (dir + name) : (dir + L"\\" + name);
 }
+static std::wstring toLowerW(std::wstring_view s);
 static bool isValidWinName(const std::wstring &nm)
 {
     if (nm.empty() || nm == L"." || nm == L"..") return false;
@@ -537,7 +546,12 @@ static bool isValidWinName(const std::wstring &nm)
         if (c < 32 || wcschr(L"\\/:*?\"<>|", c)) return false;
         if (!iswspace(c)) anyNonSpace = true;
     }
-    return anyNonSpace;
+    if (!anyNonSpace) return false;
+    size_t dot = nm.find(L'.');
+    std::wstring stem = toLowerW(dot == std::wstring::npos ? std::wstring_view(nm) : std::wstring_view(nm.data(), dot));
+    if (stem == L"con" || stem == L"prn" || stem == L"aux" || stem == L"nul") return false;
+    if (stem.size() == 4 && (stem.rfind(L"com", 0) == 0 || stem.rfind(L"lpt", 0) == 0) && stem[3] >= L'1' && stem[3] <= L'9') return false;
+    return true;
 }
 static std::string toUtf8(std::wstring_view w)
 {
@@ -596,6 +610,26 @@ static void ensureTermTab()
     if (gPipeCSInit) LeaveCriticalSection(&gPipeCS);
 }
 static TermTab &curTerm() { ensureTermTab(); return *gTermTabs[gTermIdx]; }
+static std::string decodeUtf8Carry(std::string &carry, const char *data, DWORD len)
+{
+    carry.append(data, len);
+    size_t n = carry.size(), keep = 0;
+    if (n > 0)
+    {
+        size_t back = 0;
+        while (back < n && back < 4 && ((unsigned char)carry[n - 1 - back] & 0xC0) == 0x80) back++;
+        if (back < n)
+        {
+            unsigned char lead = (unsigned char)carry[n - 1 - back];
+            size_t need = (lead >= 0xF0) ? 4 : ((lead >= 0xE0) ? 3 : ((lead >= 0xC0) ? 2 : 1));
+            if (back + 1 < need) keep = back + 1;
+        }
+        else keep = back;
+    }
+    std::string ready = carry.substr(0, n - keep);
+    carry.erase(0, n - keep);
+    return ready;
+}
 static void appendPipeUtf8(bool isTerm, const std::string &chunk, uint64_t termGen = 0)
 {
     if (chunk.empty() || !hMain || gClosing || !gPipeCSInit) return;
@@ -626,10 +660,11 @@ static void appendChunkToConsole(std::vector<std::wstring> &lines, ConsoleSel &s
     {
         if (stripAnsi)
         {
-            if (escState == 1) { escState = (c == L'[') ? 2 : ((c == L']') ? 3 : 0); continue; }
-            if (escState == 2) { if (c >= 0x40 && c <= 0x7E) escState = 0; continue; }
-            if (escState == 3) { if (c == L'\x07') escState = 0; else if (c == L'\x1B') escState = 4; continue; }
+            if (escState == 1) { escState = (c == L'[') ? 2 : ((c == L']') ? 3 : ((c == L'(' || c == L')' || c == L'#') ? 5 : 0)); continue; }
+            if (escState == 2) { if ((c >= 0x40 && c <= 0x7E) || c == L'\n') escState = 0; continue; }
+            if (escState == 3) { if (c == L'\x07' || c == L'\n') escState = 0; else if (c == L'\x1B') escState = 4; continue; }
             if (escState == 4) { escState = (c == L'\\') ? 0 : 3; continue; }
+            if (escState == 5) { escState = 0; continue; }
             if (c == L'\x1B') { escState = 1; continue; }
         }
         if (c == L'\r') continue;
@@ -678,12 +713,20 @@ static void flushPendingToLines(bool isTerm)
             { appendChunkToConsole(tp->lines, tp->sel, tp->autoScroll, tp->followBottom, b.second, true, tp->escState); break; }
     }
 }
+static void writePipeRaw(HANDLE hPipe, const std::string &u)
+{
+    if (!hPipe || hPipe == INVALID_HANDLE_VALUE || u.empty()) return;
+    size_t off = 0;
+    while (off < u.size())
+    {
+        DWORD wr = 0;
+        if (!WriteFile(hPipe, u.data() + off, (DWORD)(u.size() - off), &wr, NULL) || wr == 0) break;
+        off += wr;
+    }
+}
 static void writePipeLine(HANDLE hPipe, const std::wstring &line, bool lfOnly = false)
 {
-    if (!hPipe || hPipe == INVALID_HANDLE_VALUE) return;
-    std::string u = toUtf8(line + (lfOnly ? L"\n" : L"\r\n"));
-    DWORD wr = 0;
-    WriteFile(hPipe, u.data(), (DWORD)u.size(), &wr, NULL);
+    writePipeRaw(hPipe, toUtf8(line + (lfOnly ? L"\n" : L"\r\n")));
 }
 static std::vector<wchar_t> buildEnvWithPath(const std::wstring &prependDir, const std::wstring &extraEnv = L"")
 {
@@ -694,6 +737,7 @@ static std::vector<wchar_t> buildEnvWithPath(const std::wstring &prependDir, con
     {
         size_t nl = extraEnv.find(L'\n', i);
         std::wstring kv = (nl == std::wstring::npos) ? extraEnv.substr(i) : extraEnv.substr(i, nl - i);
+        while (!kv.empty() && kv.back() == L'\r') kv.pop_back();
         size_t eq = kv.find(L'=');
         if (eq != std::wstring::npos && eq > 0) overrides.push_back({kv.substr(0, eq), kv});
         if (nl == std::wstring::npos) break;
@@ -708,7 +752,13 @@ static std::vector<wchar_t> buildEnvWithPath(const std::wstring &prependDir, con
         if (!prependDir.empty() && _wcsnicmp(p, L"PATH=", 5) == 0)
         {
             hasPath = true;
-            std::wstring np = L"PATH=" + prependDir + L";" + (p + 5);
+            const wchar_t *base = p + 5;
+            for (size_t oi = 0; oi < overrides.size(); oi++)
+            {
+                if (_wcsicmp(overrides[oi].first.c_str(), L"PATH") == 0)
+                { base = overrides[oi].second.c_str() + 5; used[oi] = true; break; }
+            }
+            std::wstring np = L"PATH=" + prependDir + L";" + base;
             env.insert(env.end(), np.begin(), np.end());
             env.push_back(0);
             continue;
@@ -734,7 +784,11 @@ static std::vector<wchar_t> buildEnvWithPath(const std::wstring &prependDir, con
     FreeEnvironmentStringsW(raw);
     if (!prependDir.empty() && !hasPath)
     {
-        std::wstring np = L"PATH=" + prependDir;
+        std::wstring base;
+        for (size_t oi = 0; oi < overrides.size(); oi++)
+            if (_wcsicmp(overrides[oi].first.c_str(), L"PATH") == 0)
+            { base = L";" + overrides[oi].second.substr(5); used[oi] = true; break; }
+        std::wstring np = L"PATH=" + prependDir + base;
         env.insert(env.end(), np.begin(), np.end());
         env.push_back(0);
     }
@@ -745,11 +799,13 @@ static std::vector<wchar_t> buildEnvWithPath(const std::wstring &prependDir, con
 }
 static bool spawnPiped(const std::wstring &cmdLine, const std::wstring &cwd, HANDLE &outProc, HANDLE &outStdinW, HANDLE &outStdoutR, const std::wstring &prependPath = L"", HANDLE jobObj = NULL, bool guiVisible = false, const std::wstring &extraEnv = L"")
 {
+    static SRWLOCK sSpawnLock{};
+    AcquireSRWLockExclusive(&sSpawnLock);
     SECURITY_ATTRIBUTES sa{sizeof(sa), NULL, TRUE};
     HANDLE inR = NULL, inW = NULL, outR = NULL, outW = NULL;
-    if (!CreatePipe(&inR, &inW, &sa, 0)) return false;
+    if (!CreatePipe(&inR, &inW, &sa, 0)) { ReleaseSRWLockExclusive(&sSpawnLock); return false; }
     SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
-    if (!CreatePipe(&outR, &outW, &sa, 0)) { CloseHandle(inR); CloseHandle(inW); return false; }
+    if (!CreatePipe(&outR, &outW, &sa, 0)) { CloseHandle(inR); CloseHandle(inW); ReleaseSRWLockExclusive(&sSpawnLock); return false; }
     SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
     STARTUPINFOW si{sizeof(si)};
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
@@ -763,10 +819,16 @@ static bool spawnPiped(const std::wstring &cmdLine, const std::wstring &cwd, HAN
     DWORD flags = CREATE_NO_WINDOW | (jobObj ? CREATE_SUSPENDED : 0) | (env.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT);
     BOOL ok = CreateProcessW(NULL, buf.data(), NULL, NULL, TRUE, flags, env.empty() ? NULL : env.data(), cwd.empty() ? NULL : cwd.c_str(), &si, &pi);
     CloseHandle(inR); CloseHandle(outW);
+    ReleaseSRWLockExclusive(&sSpawnLock);
     if (!ok) { CloseHandle(inW); CloseHandle(outR); return false; }
     if (jobObj)
     {
-        AssignProcessToJobObject(jobObj, pi.hProcess);
+        if (!AssignProcessToJobObject(jobObj, pi.hProcess))
+        {
+            TerminateProcess(pi.hProcess, 1);
+            CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(inW); CloseHandle(outR);
+            return false;
+        }
         ResumeThread(pi.hThread);
     }
     CloseHandle(pi.hThread);
@@ -778,13 +840,16 @@ static DWORD WINAPI termReaderProc(LPVOID param)
 {
     std::unique_ptr<TermReadCtx> ctx((TermReadCtx *)param);
     char buf[4096]; DWORD got = 0;
+    std::string carry;
     while (ReadFile(ctx->hR, buf, sizeof(buf), &got, NULL) && got > 0)
     {
         bool alive = false;
         if (gPipeCSInit) { EnterCriticalSection(&gPipeCS); alive = (findTermByGenLocked(ctx->gen) != NULL); LeaveCriticalSection(&gPipeCS); }
         if (!alive) break;
-        appendPipeUtf8(true, std::string(buf, got), ctx->gen);
+        std::string ready = decodeUtf8Carry(carry, buf, got);
+        if (!ready.empty()) appendPipeUtf8(true, ready, ctx->gen);
     }
+    if (!carry.empty()) appendPipeUtf8(true, carry, ctx->gen);
     CloseHandle(ctx->hR);
     return 0;
 }
@@ -812,35 +877,59 @@ static void stopAllTerminals()
 }
 static void stopRun()
 {
-    HANDLE rp = NULL, ri = NULL, rj = NULL;
+    HANDLE ri = NULL, rj = NULL;
     if (gPipeCSInit) EnterCriticalSection(&gPipeCS);
     gRunGen++;
-    rp = gRunProc; gRunProc = NULL;
+    HANDLE rp = gRunProc; gRunProc = NULL;
     ri = gRunStdinW; gRunStdinW = NULL;
     rj = gRunJob; gRunJob = NULL;
     gRunning = false;
+    // Terminate while holding gPipeCS so runWorkerProc cannot close rp concurrently.
+    if (rp) TerminateProcess(rp, 1);
     if (gPipeCSInit) LeaveCriticalSection(&gPipeCS);
     if (ri) CloseHandle(ri);
     if (rj) { TerminateJobObject(rj, 1); CloseHandle(rj); }
-    if (rp) TerminateProcess(rp, 1); // runWorkerProc owns and closes the process handle
+}
+static HANDLE dupActiveStdin(bool isTerm, bool &outLfOnly)
+{
+    outLfOnly = false;
+    if (!gPipeCSInit) return NULL;
+    HANDLE src = NULL;
+    if (isTerm)
+    {
+        if (gTermTabs.empty()) return NULL;
+        TermTab &tb = curTerm();
+        outLfOnly = (tb.shellLabel == L"Git Bash" || tb.shellLabel == L"WSL" ||
+                     tb.shellLabel.rfind(L"MSYS2", 0) == 0);
+        EnterCriticalSection(&gPipeCS);
+        src = tb.stdinW;
+    }
+    else
+    {
+        EnterCriticalSection(&gPipeCS);
+        src = gRunStdinW;
+    }
+    HANDLE dup = NULL;
+    if (src && src != INVALID_HANDLE_VALUE)
+        DuplicateHandle(GetCurrentProcess(), src, GetCurrentProcess(), &dup, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    LeaveCriticalSection(&gPipeCS);
+    return dup;
+}
+static void writeStdinBytes(bool isTerm, const std::string &bytes)
+{
+    bool lfOnly = false;
+    HANDLE hDup = dupActiveStdin(isTerm, lfOnly);
+    if (!hDup) return;
+    writePipeRaw(hDup, bytes);
+    CloseHandle(hDup);
 }
 static void writeStdinLine(bool isTerm, const std::wstring &line)
 {
-    if (!gPipeCSInit) return;
-    if (!isTerm)
-    {
-        EnterCriticalSection(&gPipeCS);
-        writePipeLine(gRunStdinW, line, false);
-        LeaveCriticalSection(&gPipeCS);
-        return;
-    }
-    if (gTermTabs.empty()) return;
-    TermTab &tb = curTerm();
-    bool lfOnly = (tb.shellLabel == L"Git Bash" || tb.shellLabel == L"WSL" ||
-                   tb.shellLabel.rfind(L"MSYS2", 0) == 0);
-    EnterCriticalSection(&gPipeCS);
-    writePipeLine(tb.stdinW, line, lfOnly);
-    LeaveCriticalSection(&gPipeCS);
+    bool lfOnly = false;
+    HANDLE hDup = dupActiveStdin(isTerm, lfOnly);
+    if (!hDup) return;
+    writePipeLine(hDup, line, lfOnly);
+    CloseHandle(hDup);
 }
 static std::wstring findFirstExisting(const std::vector<std::wstring> &cands, const wchar_t *exeName)
 {
@@ -891,7 +980,9 @@ static std::wstring findCMakeRoot(const std::wstring &activePath)
     if (!gExpRoot.empty() && isValidCmakeFile(joinPath(gExpRoot, L"CMakeLists.txt")))
     {
         if (activePath.empty() ||
-            _wcsnicmp(activePath.c_str(), gExpRoot.c_str(), gExpRoot.size()) == 0)
+            (_wcsnicmp(activePath.c_str(), gExpRoot.c_str(), gExpRoot.size()) == 0 &&
+             (activePath.size() == gExpRoot.size() || gExpRoot.back() == L'\\' ||
+              activePath[gExpRoot.size()] == L'\\' || activePath[gExpRoot.size()] == L'/')))
             return gExpRoot;
     }
     if (!activePath.empty())
@@ -929,10 +1020,7 @@ static std::wstring parseCmakeTarget(const std::wstring &cmakeRoot)
                 size_t e = p;
                 while (e < txt.size() && (isalnum((unsigned char)txt[e]) || txt[e] == '_' || txt[e] == '-' || txt[e] == '.')) e++;
                 if (e > p)
-                {
-                    std::string s = txt.substr(p, e - p);
-                    return std::wstring(s.begin(), s.end());
-                }
+                    return fromUtf8(txt.substr(p, e - p));
             }
             pos += strlen(kw);
         }
@@ -992,14 +1080,14 @@ static bool parseCompilerDiag(const std::wstring &line, std::wstring &outFile, i
     if (c1 == std::wstring::npos || c1 == 0 || c1 + 1 >= n || !iswdigit(s[c1 + 1])) return false;
     size_t p = c1 + 1;
     int ln = 0;
-    while (p < n && iswdigit(s[p])) { ln = ln * 10 + (s[p] - L'0'); p++; }
+    while (p < n && iswdigit(s[p])) { if (ln < 100000000) ln = ln * 10 + (s[p] - L'0'); p++; }
     if (ln <= 0 || p >= n || (s[p] != L':' && s[p] != L',')) return false;
     int col = 1;
     if (s[p] == L':' && p + 1 < n && iswdigit(s[p + 1]))
     {
         col = 0;
         p++;
-        while (p < n && iswdigit(s[p])) { col = col * 10 + (s[p] - L'0'); p++; }
+        while (p < n && iswdigit(s[p])) { if (col < 100000000) col = col * 10 + (s[p] - L'0'); p++; }
         if (col <= 0) col = 1;
         if (p >= n || (s[p] != L':' && s[p] != L',')) return false;
     }
@@ -1029,45 +1117,61 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         if (!job->isCmake) DeleteFileW(job->exePath.c_str());
         if (job->tempSrc) DeleteFileW(job->srcPath.c_str());
     };
+    auto isStale = [&]() {
+        if (!gPipeCSInit) return (bool)gClosing;
+        EnterCriticalSection(&gPipeCS);
+        bool s = (gRunGen != job->gen || gClosing);
+        LeaveCriticalSection(&gPipeCS);
+        return s;
+    };
     auto finish = [&](DWORD code) {
+        bool stale = false;
         if (gPipeCSInit)
         {
             EnterCriticalSection(&gPipeCS);
             if (gRunGen == job->gen) gRunning = false;
+            else stale = true;
             LeaveCriticalSection(&gPipeCS);
         }
         cleanup();
-        if (!gClosing && hMain) PostMessageW(hMain, WM_APP_RUNDONE, code, 0);
+        if (!stale && !gClosing && hMain) PostMessageW(hMain, WM_APP_RUNDONE, code, 0);
         delete job;
     };
     auto runStep = [&](const std::wstring &cmd, const std::wstring &cwd, const std::wstring &envPath, DWORD &outExit) {
+        if (isStale()) return false;
         HANDLE jobH = createKillOnCloseJob();
-        if (gPipeCSInit)
-        {
-            EnterCriticalSection(&gPipeCS);
-            if (gRunGen != job->gen || gClosing)
-            { LeaveCriticalSection(&gPipeCS); if (jobH) CloseHandle(jobH); return false; }
-            gRunJob = jobH;
-            LeaveCriticalSection(&gPipeCS);
-        }
         HANDLE hp = NULL, hi = NULL, ho = NULL;
         if (!spawnPiped(cmd, cwd, hp, hi, ho, envPath, jobH, false))
         {
-            if (gPipeCSInit) { EnterCriticalSection(&gPipeCS); if (gRunJob == jobH) gRunJob = NULL; LeaveCriticalSection(&gPipeCS); }
             if (jobH) CloseHandle(jobH);
             return false;
         }
+        bool cancelled = false;
         if (gPipeCSInit)
         {
             EnterCriticalSection(&gPipeCS);
-            if (gRunGen != job->gen || gClosing)
-            { LeaveCriticalSection(&gPipeCS); CloseHandle(hi); CloseHandle(ho); TerminateProcess(hp, 1); WaitForSingleObject(hp, 2000); CloseHandle(hp); if (jobH) CloseHandle(jobH); return false; }
-            gRunProc = hp;
+            if (gRunGen != job->gen || gClosing) cancelled = true;
+            else { gRunProc = hp; gRunJob = jobH; }
             LeaveCriticalSection(&gPipeCS);
+        }
+        if (cancelled)
+        {
+            CloseHandle(hi); CloseHandle(ho);
+            if (jobH) { TerminateJobObject(jobH, 1); CloseHandle(jobH); }
+            TerminateProcess(hp, 1);
+            WaitForSingleObject(hp, 2000);
+            CloseHandle(hp);
+            return false;
         }
         CloseHandle(hi);
         char b[4096]; DWORD got = 0;
-        while (ReadFile(ho, b, sizeof(b), &got, NULL) && got > 0) push(std::string(b, got));
+        std::string carry;
+        while (ReadFile(ho, b, sizeof(b), &got, NULL) && got > 0)
+        {
+            std::string ready = decodeUtf8Carry(carry, b, got);
+            if (!ready.empty()) push(ready);
+        }
+        if (!carry.empty()) push(carry);
         CloseHandle(ho);
         WaitForSingleObject(hp, INFINITE);
         outExit = 1; GetExitCodeProcess(hp, &outExit);
@@ -1082,13 +1186,6 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         CloseHandle(hp);
         if (jobH) CloseHandle(jobH);
         return true;
-    };
-    auto isStale = [&]() {
-        if (!gPipeCSInit) return gClosing;
-        EnterCriticalSection(&gPipeCS);
-        bool s = (gRunGen != job->gen || gClosing);
-        LeaveCriticalSection(&gPipeCS);
-        return s;
     };
     LARGE_INTEGER f{}, t0{}, t1{}; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
     std::wstring compDir = dirOfPath(job->compiler);
@@ -1107,7 +1204,9 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         std::wstring buildDir = joinPath(job->cmakeRoot, L"build");
         std::wstring ninja = findNinja(cmakeDir);
         bool hasCache = fileExists(joinPath(buildDir, L"CMakeCache.txt"));
-        std::wstring cfg = L"\"" + job->cmakeExe + L"\" -S \"" + job->cmakeRoot + L"\" -B \"" + buildDir + L"\"";
+        std::wstring cmakeArgRoot = job->cmakeRoot;
+        if (cmakeArgRoot.size() == 3 && cmakeArgRoot[1] == L':' && cmakeArgRoot[2] == L'\\') cmakeArgRoot[2] = L'/';
+        std::wstring cfg = L"\"" + job->cmakeExe + L"\" -S \"" + cmakeArgRoot + L"\" -B \"" + buildDir + L"\"";
         // Preserve existing generator when CMakeCache.txt already exists to prevent mismatch errors.
         if (!hasCache)
         {
@@ -1119,15 +1218,15 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         push("[cmake configure]\n");
         DWORD exitCode = 1;
         if (!runStep(cfg, job->cmakeRoot, envPath, exitCode))
-        { push("Failed to launch cmake: " + utf8(job->cmakeExe) + "\n"); finish(1); return 0; }
-        if (exitCode != 0) { push("\n[compile failed, exit " + std::to_string(exitCode) + "]\n"); finish(exitCode); return 0; }
+        { if (isStale()) { cleanup(); delete job; return 0; } push("Failed to launch cmake: " + utf8(job->cmakeExe) + "\n"); finish(1); return 0; }
         if (isStale()) { cleanup(); delete job; return 0; }
+        if (exitCode != 0) { push("\n[compile failed, exit " + std::to_string(exitCode) + "]\n"); finish(exitCode); return 0; }
         push("[cmake build]\n");
         std::wstring bld = L"\"" + job->cmakeExe + L"\" --build \"" + buildDir + L"\" --parallel";
         if (!runStep(bld, job->cmakeRoot, envPath, exitCode))
-        { push("Failed to run cmake --build.\n"); finish(1); return 0; }
-        if (exitCode != 0) { push("\n[compile failed, exit " + std::to_string(exitCode) + "]\n"); finish(exitCode); return 0; }
+        { if (isStale()) { cleanup(); delete job; return 0; } push("Failed to run cmake --build.\n"); finish(1); return 0; }
         if (isStale()) { cleanup(); delete job; return 0; }
+        if (exitCode != 0) { push("\n[compile failed, exit " + std::to_string(exitCode) + "]\n"); finish(exitCode); return 0; }
         std::wstring stem = parseCmakeTarget(job->cmakeRoot);
         if (stem.empty() && !job->srcPath.empty())
         {
@@ -1137,7 +1236,7 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
             stem = (dt == std::wstring::npos) ? leaf : leaf.substr(0, dt);
         }
         runExe = findNewestExe(buildDir, stem);
-        if (runExe.empty()) { push("CMake build succeeded, but no executable was found in build\\.\n"); finish(0); return 0; }
+        if (runExe.empty()) { push("CMake build succeeded, but no executable was found in build\\.\n"); finish(1); return 0; }
     }
     else
     {
@@ -1146,20 +1245,21 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
             push("MinGW g++.exe not found. Install MSYS2 MinGW64 or set Compiler in Settings.\n");
             finish(1); return 0;
         }
-        std::wstring flags = job->compFlags.empty() ? L"-std=c++17 -O2" : job->compFlags;
+        std::wstring flags = job->compFlags.empty() ? L"-O2" : job->compFlags;
         std::wstring cCmd = L"\"" + job->compiler + L"\" " + flags + L" \"" + job->srcPath + L"\" -o \"" + job->exePath + L"\"";
         DWORD cExit = 1;
         if (!runStep(cCmd, job->cwd, envPath, cExit))
         {
+            if (isStale()) { cleanup(); delete job; return 0; }
             push("Failed to launch compiler: " + utf8(job->compiler) + "\n");
             finish(1); return 0;
         }
+        if (isStale()) { cleanup(); delete job; return 0; }
         if (cExit != 0 || !fileExists(job->exePath))
         {
             push("\n[compile failed, exit " + std::to_string(cExit) + "]\n");
             finish(cExit); return 0;
         }
-        if (isStale()) { cleanup(); delete job; return 0; }
     }
     HANDLE rJob = createKillOnCloseJob();
     HANDLE rProc = NULL, rIn = NULL, rOut = NULL;
@@ -1189,7 +1289,13 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         delete job; return 0;
     }
     char buf[4096]; DWORD got = 0;
-    while (ReadFile(rOut, buf, sizeof(buf), &got, NULL) && got > 0) push(std::string(buf, got));
+    std::string rCarry;
+    while (ReadFile(rOut, buf, sizeof(buf), &got, NULL) && got > 0)
+    {
+        std::string ready = decodeUtf8Carry(rCarry, buf, got);
+        if (!ready.empty()) push(ready);
+    }
+    if (!rCarry.empty()) push(rCarry);
     CloseHandle(rOut);
     WaitForSingleObject(rProc, INFINITE);
     DWORD rExit = 0; GetExitCodeProcess(rProc, &rExit);
@@ -1293,8 +1399,8 @@ static void refreshExpKeepOpen(const std::wstring &extraOpenDir = L"")
 {
     if (gExpRoot.empty()) return;
     std::unordered_set<std::wstring> opened;
-    for (const auto &e : gExpFlat) if (e.dir && e.open) opened.insert(e.path);
-    if (!extraOpenDir.empty()) opened.insert(normDir(extraOpenDir));
+    for (const auto &e : gExpFlat) if (e.dir && e.open) opened.insert(expKey(e.path));
+    if (!extraOpenDir.empty()) opened.insert(expKey(normDir(extraOpenDir)));
     gExpFlat.clear();
     gExpFlat.push_back({expDisplayName(gExpRoot), gExpRoot, true, true, 0});
     auto fill = [&](auto &&self, const std::wstring &dir, int depth) -> void {
@@ -1302,7 +1408,7 @@ static void refreshExpKeepOpen(const std::wstring &extraOpenDir = L"")
         loadDirChildren(kids, dir, depth);
         for (auto &k : kids)
         {
-            bool op = k.dir && opened.count(k.path) != 0;
+            bool op = k.dir && opened.count(expKey(k.path)) != 0;
             k.open = op;
             gExpFlat.push_back(k);
             if (op) self(self, k.path, depth + 1);
@@ -1383,7 +1489,7 @@ static void runExpSearch()
             std::wstring lo = toLowerW(nm);
             if (lo.find(q) != std::wstring::npos && !isDir)
                 gExpSearchRes.push_back({nm, full, false, false, 0});
-            if (isDir) self(self, full, depth + 1);
+            if (isDir && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) self(self, full, depth + 1);
         } while (FindNextFileW(hf, &fd) && gExpSearchRes.size() < 300);
         FindClose(hf);
     };
@@ -1455,7 +1561,7 @@ static std::wstring resolveCompilerPath(const std::wstring &raw)
         p = p.substr(1, p.size() - 2);
     for (auto &c : p) if (c == L'/') c = L'\\';
     bool isRel = (p.size() >= 2 && p[0] == L'.' && p[1] == L'\\') ||
-                 (p.find(L':') == std::wstring::npos && p.find(L'\\') != std::wstring::npos);
+                 (p.find(L':') == std::wstring::npos && p.find(L'\\') != std::wstring::npos && p[0] != L'\\');
     std::wstring cand = isRel ? (exeDir() + L"\\" + (p.rfind(L".\\", 0) == 0 ? p.substr(2) : p)) : p;
     if (fileExists(cand)) return cand;
     if (fileExists(cand + L".exe")) return cand + L".exe";
@@ -1550,26 +1656,29 @@ static void loadSettings()
         auto eq = line.find('=');
         if (eq == std::string::npos) continue;
         std::string k = line.substr(0, eq), v = line.substr(eq + 1);
-        int iv = atoi(v.c_str());
-        if (k == "theme" && iv >= 0 && iv <= 4) gSet.theme = iv;
-        else if (k == "fontPt" && iv >= 8 && iv <= 32) gSet.fontPt = iv;
-        else if (k == "tabSize" && (iv == 2 || iv == 4)) gSet.tabSize = iv;
-        else if (k == "lineHeightPct" && iv >= 150 && iv <= 200) gSet.lineHeightPct = iv;
-        else if (k == "caretStyle" && iv >= 0 && iv <= 2) gSet.caretStyle = iv;
-        else if (k == "autoClose") gSet.autoClose = (iv != 0);
-        else if (k == "lineHl") gSet.lineHl = (iv != 0);
-        else if (k == "indentGuides") gSet.indentGuides = (iv != 0);
-        else if (k == "bracketMatch") gSet.bracketMatch = (iv != 0);
-        else if (k == "wordWrap") gSet.wordWrap = (iv != 0);
-        else if (k == "haloMode") gSet.haloMode = (iv != 0);
-        else if (k == "haloNoise") gSet.haloNoise = (iv != 0);
-        else if (k == "haloUiPct" && iv >= 0 && iv <= 200) gSet.haloUiPct = iv;
-        else if (k == "expSide" && (iv == 0 || iv == 1)) gSet.expSide = iv;
-        else if (k == "expW" && iv >= 140 && iv <= 480) gSet.expW = iv;
-        else if (k == "secDock" && iv >= 0 && iv <= 3) gSet.secDock = iv;
-        else if (k == "secH" && iv >= 90 && iv <= 520) gSet.secH = iv;
-        else if (k == "secW" && iv >= 180 && iv <= 720) gSet.secW = iv;
-        else if (k == "pinnedSet") gSet.pinnedSet = (iv != 0);
+        char *ep = NULL;
+        long lv = strtol(v.c_str(), &ep, 10);
+        bool validInt = (!v.empty() && ep && *ep == '\0');
+        int iv = validInt ? (int)lv : 0;
+        if (validInt && k == "theme" && iv >= 0 && iv <= 4) gSet.theme = iv;
+        else if (validInt && k == "fontPt" && iv >= 8 && iv <= 32) gSet.fontPt = iv;
+        else if (validInt && k == "tabSize" && (iv == 2 || iv == 4)) gSet.tabSize = iv;
+        else if (validInt && k == "lineHeightPct" && iv >= 150 && iv <= 200) gSet.lineHeightPct = iv;
+        else if (validInt && k == "caretStyle" && iv >= 0 && iv <= 2) gSet.caretStyle = iv;
+        else if (validInt && k == "autoClose") gSet.autoClose = (iv != 0);
+        else if (validInt && k == "lineHl") gSet.lineHl = (iv != 0);
+        else if (validInt && k == "indentGuides") gSet.indentGuides = (iv != 0);
+        else if (validInt && k == "bracketMatch") gSet.bracketMatch = (iv != 0);
+        else if (validInt && k == "wordWrap") gSet.wordWrap = (iv != 0);
+        else if (validInt && k == "haloMode") gSet.haloMode = (iv != 0);
+        else if (validInt && k == "haloNoise") gSet.haloNoise = (iv != 0);
+        else if (validInt && k == "haloUiPct" && iv >= 0 && iv <= 200) gSet.haloUiPct = iv;
+        else if (validInt && k == "expSide" && (iv == 0 || iv == 1)) gSet.expSide = iv;
+        else if (validInt && k == "expW" && iv >= 140 && iv <= 480) gSet.expW = iv;
+        else if (validInt && k == "secDock" && iv >= 0 && iv <= 3) gSet.secDock = iv;
+        else if (validInt && k == "secH" && iv >= 90 && iv <= 520) gSet.secH = iv;
+        else if (validInt && k == "secW" && iv >= 180 && iv <= 720) gSet.secW = iv;
+        else if (validInt && k == "pinnedSet") gSet.pinnedSet = (iv != 0);
         else if (k == "pinnedDirs")
         {
             gSet.pinnedDirs.clear();
@@ -2322,8 +2431,8 @@ static CRITICAL_SECTION gRecCS;
 static bool gRecCSInit = false;
 static HANDLE gRecThread = NULL;
 static volatile LONG gRecBusy = 0;
-static uint64_t gLastRecoveryVer = 0;
-static double gLastRecoveryWrite = 0.0;
+static std::atomic<uint64_t> gLastRecoveryVer{0};
+static std::atomic<double> gLastRecoveryWrite{0.0};
 
 static void setLinesFromWide(const std::wstring &w)
 {
@@ -2355,7 +2464,7 @@ static bool gRecoveredNotice = false;
 static bool writeUtf8Atomic(const std::wstring &path, const std::string &u)
 {
     if (path.empty()) return false;
-    std::wstring tmp = path + L".tmp";
+    std::wstring tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
     {
         std::ofstream out(tmp.c_str(), std::ios::binary | std::ios::trunc);
         if (!out) return false;
@@ -2378,7 +2487,7 @@ static bool readFileUtf8Wide(const std::wstring &path, std::wstring &out)
     if (fsz < 0 || fsz > (long long)INT_MAX) return false;
     in.seekg(0, std::ios::beg);
     std::string raw((size_t)fsz, '\0');
-    if (fsz > 0) in.read(&raw[0], (std::streamsize)fsz);
+    if (fsz > 0 && !in.read(&raw[0], (std::streamsize)fsz)) return false;
     out = fromUtf8(raw, true);
     return true;
 }
@@ -2468,7 +2577,7 @@ struct RecEntry { std::vector<std::wstring> lines; std::wstring path; };
 struct RecoveryJob { bool hasActive = false; RecEntry active; std::vector<RecEntry> slots; uint64_t ver = 0; };
 static bool streamLinesAtomic(const std::wstring &target, const std::vector<std::wstring> &lines)
 {
-    std::wstring tmp = target + L".tmp";
+    std::wstring tmp = target + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
     bool ok = true;
     {
         std::ofstream out(tmp.c_str(), std::ios::binary | std::ios::trunc);
@@ -2664,6 +2773,7 @@ static void loadRecoveredSlots()
 }
 static bool saveAllDirtyBuffers()
 {
+    bool savedAny = false;
     if (!ed.path.empty() && ed.dirty && !ed.isBinary)
     {
         long long nBytes = 0;
@@ -2672,8 +2782,7 @@ static bool saveAllDirtyBuffers()
         ed.fileSizeBytes = nBytes;
         ed.diskMtime = fileMtime(ed.path);
         ed.dirty = false; ed.acOpen = false; ed.acList.clear();
-        gLastRecoveryVer = gEdVer;
-        clearRecoveryFiles();
+        savedAny = true;
     }
     for (auto &s : gBufCache)
     {
@@ -2684,6 +2793,12 @@ static bool saveAllDirtyBuffers()
         s.fileSizeBytes = nBytes;
         s.diskMtime = fileMtime(s.path);
         s.dirty = false;
+        savedAny = true;
+    }
+    if (savedAny && !hasAnyDirtyBuffer())
+    {
+        gLastRecoveryVer = gEdVer;
+        clearRecoveryFiles();
     }
     return true;
 }
@@ -2909,9 +3024,10 @@ static void loadFileByPath(const std::wstring &p, bool cacheCurrent = true)
     gSecFocus = 0;
     gExpFocus = false;
     if (!ed.path.empty() && _wcsicmp(ed.path.c_str(), p.c_str()) == 0) return;
-    if (cacheCurrent && !ed.path.empty() && !ed.isBinary && !ed.isImage)
+    if (cacheCurrent)
     {
-        saveActiveToCache();
+        if (!ed.path.empty() && !ed.isBinary && !ed.isImage) saveActiveToCache();
+        else if (ed.path.empty() && ed.dirty && !ed.isBinary && !confirmDiscardChanges()) return;
         if (restoreFromCache(p)) return;
     }
     std::ifstream in(p.c_str(), std::ios::binary | std::ios::ate);
@@ -2919,11 +3035,6 @@ static void loadFileByPath(const std::wstring &p, bool cacheCurrent = true)
     long long fsz = (long long)in.tellg();
     if (fsz < 0) return;
     if (!cacheCurrent && !confirmDiscardChanges()) return;
-    in.close();
-    in.open(p.c_str(), std::ios::binary | std::ios::ate);
-    if (!in) return;
-    fsz = (long long)in.tellg();
-    if (fsz < 0) return;
     in.seekg(0, std::ios::beg);
     ed.path = p;
     touchMru(p);
@@ -2940,7 +3051,7 @@ static void loadFileByPath(const std::wstring &p, bool cacheCurrent = true)
     ed.blockAt.clear();
     gVisValid = false;
     gEdVer++;
-    clearRecoveryFiles();
+    if (!hasAnyDirtyBuffer()) clearRecoveryFiles();
     std::wstring ext = fileExtLower(p);
     ed.lang = langFromPath(p);
     ed.flcType = flcTypeFromExt(ext);
@@ -2950,12 +3061,26 @@ static void loadFileByPath(const std::wstring &p, bool cacheCurrent = true)
 
     if (isImageExt(ext))
     {
+        in.close();
         std::unique_ptr<Image> im(Image::FromFile(p.c_str()));
         if (im && im->GetLastStatus() == Ok)
         {
-            gPreviewW = (int)im->GetWidth();
-            gPreviewH = (int)im->GetHeight();
-            gPreviewImg = std::move(im);
+            int iw = (int)im->GetWidth(), ih = (int)im->GetHeight();
+            // Copy to an in-memory Bitmap so GDI+ releases the file lock on disk immediately.
+            auto copy = std::make_unique<Bitmap>(iw, ih, PixelFormat32bppPARGB);
+            if (copy && copy->GetLastStatus() == Ok)
+            {
+                Graphics cg(copy.get());
+                cg.DrawImage(im.get(), 0, 0, iw, ih);
+                im.reset();
+                gPreviewW = iw; gPreviewH = ih;
+                gPreviewImg = std::move(copy);
+            }
+            else
+            {
+                gPreviewW = iw; gPreviewH = ih;
+                gPreviewImg = std::move(im);
+            }
             ed.isImage = true;
             ed.isBinary = true;
             ed.binReason.clear();
@@ -2979,7 +3104,13 @@ static void loadFileByPath(const std::wstring &p, bool cacheCurrent = true)
         return;
     }
     std::string raw((size_t)std::max(0LL, fsz), '\0');
-    if (fsz > 0) in.read(&raw[0], (std::streamsize)fsz);
+    if (fsz > 0 && !in.read(&raw[0], (std::streamsize)fsz))
+    {
+        ed.isBinary = true;
+        ed.binReason = L"Could not read file";
+        ed.lines = {L""};
+        return;
+    }
     size_t sniff = std::min(raw.size(), (size_t)8192);
     size_t ctrlCnt = 0;
     for (size_t i = 0; i < sniff; i++)
@@ -3007,7 +3138,7 @@ static int expWpx() { return (gExpOpen && !gExpRoot.empty()) ? dpx(gSet.expW) : 
 static RECT edRect(int w, int h)
 {
     int b = IsZoomed(hMain) ? 0 : 1;
-    int sw = expWpx();
+    int sw = std::min(std::max(0, w - 2 * b), expWpx());
     RECT work{b, topBarH(), w - b, h - b};
     if (gSet.expSide == 1)
     {
@@ -3027,25 +3158,25 @@ static RECT edRect(int w, int h)
         int hd = dpx(32);
         if (gSet.secDock == 0) // bottom
         {
-            int sh = std::min((int)(work.bottom - work.top) - dpx(80), std::max(dpx(90), dpx(gSet.secH)));
+            int sh = std::max(0, std::min((int)(work.bottom - work.top) - dpx(80), std::max(dpx(90), dpx(gSet.secH))));
             gSecRect = {work.left, work.bottom - sh, work.right, work.bottom};
             work.bottom -= sh;
         }
         else if (gSet.secDock == 1) // top
         {
-            int sh = std::min((int)(work.bottom - work.top) - dpx(80), std::max(dpx(90), dpx(gSet.secH)));
+            int sh = std::max(0, std::min((int)(work.bottom - work.top) - dpx(80), std::max(dpx(90), dpx(gSet.secH))));
             gSecRect = {work.left, work.top, work.right, work.top + sh};
             work.top += sh;
         }
         else if (gSet.secDock == 2) // left
         {
-            int pw = std::min((int)(work.right - work.left) - dpx(160), std::max(dpx(180), dpx(gSet.secW)));
+            int pw = std::max(0, std::min((int)(work.right - work.left) - dpx(160), std::max(dpx(180), dpx(gSet.secW))));
             gSecRect = {work.left, work.top, work.left + pw, work.bottom};
             work.left += pw;
         }
         else // right
         {
-            int pw = std::min((int)(work.right - work.left) - dpx(160), std::max(dpx(180), dpx(gSet.secW)));
+            int pw = std::max(0, std::min((int)(work.right - work.left) - dpx(160), std::max(dpx(180), dpx(gSet.secW))));
             gSecRect = {work.right - pw, work.top, work.right, work.bottom};
             work.right -= pw;
         }
@@ -3175,6 +3306,7 @@ static void popCodePoint(std::wstring &s)
 }
 static int eraseBeforeCodePoint(std::wstring &s, int col)
 {
+    if (col <= 0) return 0;
     int from = prevCodePoint(s, col);
     int to = col;
     if (from < (int)s.size() && isHighSurrogate(s[from]) && to == from + 1 && to < (int)s.size() && isLowSurrogate(s[to]))
@@ -3398,13 +3530,22 @@ static bool jumpFind(bool back)
 {
     if (gFindQuery.empty()) return false;
     int n = (int)ed.lines.size();
-    int r = ed.cur.row, c = ed.cur.col + (back ? -1 : 1);
+    int r = ed.cur.row, c = ed.cur.col;
+    if (back)
+    {
+        Pos a, b;
+        if (hasSel()) { selRange(a, b); if (a.row == b.row && a.row == r) c = a.col - 1; else c = ed.cur.col - 1; }
+        else c = ed.cur.col - 1;
+    }
     for (int i = 0; i <= n; i++)
     {
         const std::wstring &ln = ed.lines[r];
-        size_t pos = back ? ln.rfind(gFindQuery, c < 0 ? std::wstring::npos : (size_t)c)
-                          : ln.find(gFindQuery, c < 0 ? 0 : (size_t)c);
-        if (i == 0 && back && c < 0) pos = std::wstring::npos;
+        size_t pos = std::wstring::npos;
+        if (back)
+        {
+            if (c >= 0) pos = ln.rfind(gFindQuery, (size_t)c);
+        }
+        else pos = ln.find(gFindQuery, c < 0 ? 0 : (size_t)c);
         if (pos != std::wstring::npos)
         {
             ed.anc = {r, (int)pos};
@@ -3489,6 +3630,7 @@ static bool acceptSnippet()
         ed.cur = ed.anc = p;
     }
     ed.acOpen = false;
+    ensureCursorVisible();
     return true;
 }
 
@@ -3559,17 +3701,26 @@ static void ensureCursorVisible()
     RECT cr{}; GetClientRect(hMain, &cr);
     RECT er = edRect(cr.right, cr.bottom);
     HDC dc = GetDC(hMain);
+    if (!dc) return;
     int gw = gutterWidth(dc);
     ReleaseDC(hMain, dc);
     ensureVisRows(wrapColsFor(er, gw));
     int vr = findVisRow(ed.cur);
     int vh = std::max(1, (int)(er.bottom - er.top));
+    int botMargin = (vh >= 2 * gLineH) ? gLineH : 0;
     double topY = vr * gLineH;
     double botY = topY + gLineH;
     if (topY < ed.targetScrollY) ed.targetScrollY = topY;
-    if (botY > ed.targetScrollY + vh - gLineH) ed.targetScrollY = botY - vh + gLineH;
+    if (botY > ed.targetScrollY + vh - botMargin) ed.targetScrollY = botY - vh + botMargin;
     double maxY = editorMaxScrollY(vh);
     ed.targetScrollY = std::max(0.0, std::min(maxY, ed.targetScrollY));
+    if (!gSet.wordWrap)
+    {
+        int codeW = std::max(gCharW * 2, (int)(er.right - (er.left + gw) - dpx(18)));
+        double cx = (double)ed.cur.col * gCharW;
+        if (cx < ed.scrollX) ed.scrollX = std::max(0.0, cx - gCharW * 2.0);
+        else if (cx > ed.scrollX + codeW) ed.scrollX = cx - codeW + gCharW * 2.0;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3624,7 +3775,7 @@ static void openPicker(bool folder, bool save)
 {
     gPickFolder = folder; gPickSave = save; gPickOpen = true; gPickPathEdit = false; gPickFileEdit = false;
     gPickSaveDone = false; gPickSaveResult.clear();
-    gSettingsOpen = false; gShortcutsOpen = false; gMenuOpen = -1; gCtxOpen = 0; gFindOpen = false; gGotoOpen = false;
+    gSettingsOpen = false; gShortcutsOpen = false; gQuickOpen = false; gMenuOpen = -1; gCtxOpen = 0; gFindOpen = false; gReplaceOpen = false; gGotoOpen = false;
     std::wstring start = (save && !ed.path.empty()) ? parentDirOf(ed.path) : (!gExpRoot.empty() ? gExpRoot : L"");
     if (start.empty() && !ed.path.empty()) start = parentDirOf(ed.path);
     if (start.empty())
@@ -3694,8 +3845,12 @@ static void savePickerCommit()
     {
         full = nm;
         for (auto &c : full) if (c == L'/') c = L'\\';
-        bool abs = full.size() >= 3 && iswalpha(full[0]) && full[1] == L':' && full[2] == L'\\';
-        if (!abs) full = joinPath(gPickDir, full);
+        bool isUnc = (full.size() >= 2 && full[0] == L'\\' && full[1] == L'\\');
+        bool isRooted = (full.size() >= 1 && full[0] == L'\\') ||
+                        (full.size() >= 3 && iswalpha(full[0]) && full[1] == L':' && full[2] == L'\\');
+        if (!isUnc && !isRooted) full = joinPath(gPickDir, full);
+        else if (!isUnc && full.size() >= 1 && full[0] == L'\\' && gPickDir.size() >= 2 && gPickDir[1] == L':')
+            full = gPickDir.substr(0, 2) + full;
     }
     else
     {
@@ -3805,6 +3960,7 @@ static bool newEmptyBuffer()
     ed.lang = LANG_CPP;
     ed.blockCacheValid = false;
     ed.fileSizeBytes = 0;
+    ed.diskMtime = 0;
     gFlcSource = false; gFlcPanX = gFlcPanY = 0.0f; gFlcZoom = 1.0f;
     gCaretLeadX = gCaretTrailX = gCaretLeadY = gCaretTrailY = -1.0f;
     gVisValid = false;
@@ -3818,6 +3974,7 @@ static void undoStep()
     ed.redo.push_back({ed.lines, ed.cur, ed.anc, ed.dirty});
     auto s = std::move(ed.undo.back()); ed.undo.pop_back();
     ed.lines = std::move(s.lines); ed.cur = s.cur; ed.anc = s.anc; ed.dirty = s.dirty;
+    ed.acOpen = false; ed.acList.clear();
     clampPos(ed.cur); clampPos(ed.anc);
     ed.blockCacheValid = false; gVisValid = false; gEdVer++;
     ensureCursorVisible();
@@ -3828,6 +3985,7 @@ static void redoStep()
     ed.undo.push_back({ed.lines, ed.cur, ed.anc, ed.dirty});
     auto s = std::move(ed.redo.back()); ed.redo.pop_back();
     ed.lines = std::move(s.lines); ed.cur = s.cur; ed.anc = s.anc; ed.dirty = s.dirty;
+    ed.acOpen = false; ed.acList.clear();
     clampPos(ed.cur); clampPos(ed.anc);
     ed.blockCacheValid = false; gVisValid = false; gEdVer++;
     ensureCursorVisible();
@@ -3874,6 +4032,7 @@ static void moveActiveLine(HWND h, int dir)
     pushUndo();
     std::swap(ed.lines[r], ed.lines[nr]);
     ed.cur.row = ed.anc.row = nr;
+    clampPos(ed.cur); clampPos(ed.anc);
     ed.dirty = true;
     gVisValid = false; ed.blockCacheValid = false; gEdVer++;
     ensureCursorVisible();
@@ -3986,14 +4145,19 @@ static void startTerminal(TermTab &tb)
         if (gPipeCSInit) EnterCriticalSection(&gPipeCS);
         tb.proc = proc; tb.stdinW = stdinW; tb.job = job; tb.started = true; gen = ++gNextTermGen; tb.gen = gen;
         if (gPipeCSInit) LeaveCriticalSection(&gPipeCS);
-        HANDLE ht = CreateThread(NULL, 0, termReaderProc, new TermReadCtx{hR, gen}, 0, NULL);
+        auto *ctx = new TermReadCtx{hR, gen};
+        HANDLE ht = CreateThread(NULL, 0, termReaderProc, ctx, 0, NULL);
         if (ht) CloseHandle(ht);
+        else { delete ctx; CloseHandle(hR); stopTerminal(tb); }
     }
     else
     {
         if (job) CloseHandle(job);
-        tb.gen = ++gNextTermGen;
-        appendPipeUtf8(true, "[failed to start " + toUtf8(sh.label) + "]\n", tb.gen);
+        uint64_t fgen = 0;
+        if (gPipeCSInit) EnterCriticalSection(&gPipeCS);
+        fgen = ++gNextTermGen; tb.gen = fgen;
+        if (gPipeCSInit) LeaveCriticalSection(&gPipeCS);
+        appendPipeUtf8(true, "[failed to start " + toUtf8(sh.label) + "]\n", fgen);
     }
 }
 static void addTermTab(const std::wstring &shellId = L"")
@@ -4032,29 +4196,60 @@ static void startNewSession()
 }
 static bool confirmAllDirtyBuffers()
 {
-    if (!confirmDiscardChanges()) return false;
-    for (size_t i = 0; i < gBufCache.size();)
+    bool saveActive = false, discardActive = false;
+    if (ed.dirty && !ed.isBinary)
     {
-        if (!gBufCache[i].dirty) { i++; continue; }
-        std::wstring dp = gBufCache[i].path;
-        saveActiveToCache();
-        if (!restoreFromCache(dp)) break;
-        if (!confirmDiscardChanges()) return false;
-        i = 0;
+        int r = showAppModal(L"Save changes to " + docName() + L"?", L"CatPP", MB_YESNOCANCEL | MB_ICONWARNING);
+        if (r == IDYES) saveActive = true;
+        else if (r == IDNO) discardActive = true;
+        else return false;
     }
+    std::vector<int> decisions(gBufCache.size(), 0); // 1=save, 2=discard
+    for (size_t i = 0; i < gBufCache.size(); i++)
+    {
+        const auto &s = gBufCache[i];
+        if (!s.dirty || s.isBinary) continue;
+        size_t sl = s.path.find_last_of(L"\\/");
+        std::wstring nm = (sl == std::wstring::npos) ? s.path : s.path.substr(sl + 1);
+        int r = showAppModal(L"Save changes to " + nm + L"?", L"CatPP", MB_YESNOCANCEL | MB_ICONWARNING);
+        if (r == IDYES) decisions[i] = 1;
+        else if (r == IDNO) decisions[i] = 2;
+        else return false;
+    }
+    if (saveActive && !saveFile(false)) return false;
+    for (size_t i = 0; i < gBufCache.size(); i++)
+    {
+        if (decisions[i] != 1) continue;
+        auto &s = gBufCache[i];
+        if (s.path.empty())
+        {
+            saveActiveToCache();
+            if (!restoreFromCache(s.path) || !saveFile(false)) return false;
+        }
+        else
+        {
+            long long nBytes = 0;
+            if (!writeLinesAtomic(s.path, s.lines, &nBytes))
+            { showAppModal(L"Could not save " + s.path + L".", L"CatPP", MB_OK | MB_ICONERROR); return false; }
+            s.fileSizeBytes = nBytes; s.diskMtime = fileMtime(s.path); s.dirty = false;
+        }
+    }
+    if (discardActive) { ed.dirty = false; ed.acOpen = false; ed.acList.clear(); }
+    for (size_t i = 0; i < gBufCache.size() && i < decisions.size(); i++)
+        if (decisions[i] == 2) gBufCache[i].dirty = false;
+    syncRecoveryAfterDocChange();
     return true;
 }
 static void filterQuickSwitch()
 {
     gQuickFiltered.clear();
     std::wstring q = toLowerW(gQuickQuery);
-    auto match = [&](const std::wstring &p) {
-        return q.empty() || toLowerW(p).find(q) != std::wstring::npos;
-    };
+    std::unordered_set<std::wstring> seen;
     auto addUnique = [&](const std::wstring &p) {
-        if (p.empty() || !match(p)) return;
-        for (const auto &e : gQuickFiltered) if (_wcsicmp(e.c_str(), p.c_str()) == 0) return;
-        gQuickFiltered.push_back(p);
+        if (p.empty()) return;
+        std::wstring lo = toLowerW(p);
+        if (!q.empty() && lo.find(q) == std::wstring::npos) return;
+        if (seen.insert(lo).second) gQuickFiltered.push_back(p);
     };
     for (const auto &p : gMruPaths) addUnique(p);
     for (const auto &s : gBufCache) addUnique(s.path);
@@ -4086,7 +4281,8 @@ static void openQuickSwitch()
                 std::wstring full = joinPath(dir, nm);
                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
                 {
-                    if (_wcsicmp(nm.c_str(), L".git") != 0 && _wcsicmp(nm.c_str(), L"build") != 0 && _wcsicmp(nm.c_str(), L"node_modules") != 0)
+                    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                        _wcsicmp(nm.c_str(), L".git") != 0 && _wcsicmp(nm.c_str(), L"build") != 0 && _wcsicmp(nm.c_str(), L"node_modules") != 0)
                         stack.push_back(full);
                 }
                 else gQuickAllFiles.push_back(full);
@@ -4124,7 +4320,7 @@ static int replaceAll()
             count++;
         }
     }
-    if (count > 0) { ed.dirty = true; clampPos(ed.cur); ed.anc = ed.cur; gVisValid = false; ed.blockCacheValid = false; gEdVer++; }
+    if (count > 0) { ed.dirty = true; clampPos(ed.cur); ed.anc = ed.cur; gVisValid = false; ed.blockCacheValid = false; gEdVer++; ensureCursorVisible(); }
     return count;
 }
 static void startRun()
@@ -4144,7 +4340,16 @@ static void startRun()
         LeaveCriticalSection(&gPipeCS);
     }
     else gRunning = true;
-    wchar_t tmp[MAX_PATH] = {}; GetTempPathW(MAX_PATH, tmp);
+    wchar_t tmp[MAX_PATH] = {};
+    DWORD tl = GetTempPathW(MAX_PATH, tmp);
+    if (tl == 0 || tl >= MAX_PATH)
+    {
+        if (gPipeCSInit) { EnterCriticalSection(&gPipeCS); if (gRunGen == gen) gRunning = false; LeaveCriticalSection(&gPipeCS); }
+        else gRunning = false;
+        appendPipeUtf8(false, "Could not resolve temporary directory.\n");
+        InvalidateRect(hMain, NULL, FALSE);
+        return;
+    }
     std::wstring tag = L"catpp_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(gen);
     std::wstring exePath = std::wstring(tmp) + tag + L".exe";
     std::wstring srcPath = ed.path;
@@ -4156,10 +4361,14 @@ static void startRun()
         std::wstring all;
         for (size_t i = 0; i < ed.lines.size(); i++) { all += ed.lines[i]; if (i + 1 < ed.lines.size()) all += L"\n"; }
         std::string u = toUtf8(all);
-        std::ofstream out(srcPath.c_str(), std::ios::binary | std::ios::trunc);
-        out.write(u.data(), (std::streamsize)u.size());
-        out.flush();
-        if (!out)
+        bool writeOk = false;
+        {
+            std::ofstream out(srcPath.c_str(), std::ios::binary | std::ios::trunc);
+            out.write(u.data(), (std::streamsize)u.size());
+            out.flush();
+            writeOk = (bool)out;
+        }
+        if (!writeOk)
         {
             if (gPipeCSInit) { EnterCriticalSection(&gPipeCS); if (gRunGen == gen) gRunning = false; LeaveCriticalSection(&gPipeCS); }
             else gRunning = false;
@@ -4184,6 +4393,7 @@ static void startRun()
     if (ht) CloseHandle(ht);
     else
     {
+        if (tempSrc) DeleteFileW(srcPath.c_str());
         delete job;
         if (gPipeCSInit) { EnterCriticalSection(&gPipeCS); if (gRunGen == gen) gRunning = false; LeaveCriticalSection(&gPipeCS); }
         else gRunning = false;
@@ -4533,10 +4743,11 @@ static void drawFlcCanvas(HDC dc, const RECT &er, const ThemeColors &t)
 
     float z = std::clamp(gFlcZoom, 0.4f, 2.5f);
     int fpx = std::max(8, (int)lround(dpx(11) * z));
-    FontFamily fam(L"Google Sans Code");
-    Font fnt(&fam, (REAL)fpx, FontStyleRegular, UnitPixel);
-    Font fntSm(&fam, (REAL)std::max(7, (int)lround(dpx(9) * z)), FontStyleRegular, UnitPixel);
-    Font fntRoot(&fam, (REAL)std::max(9, (int)lround(dpx(13) * z)), FontStyleBold, UnitPixel);
+    FontFamily famPref(L"Google Sans Code");
+    const FontFamily *famPtr = famPref.IsAvailable() ? &famPref : FontFamily::GenericMonospace();
+    Font fnt(famPtr, (REAL)fpx, FontStyleRegular, UnitPixel);
+    Font fntSm(famPtr, (REAL)std::max(7, (int)lround(dpx(9) * z)), FontStyleRegular, UnitPixel);
+    Font fntRoot(famPtr, (REAL)std::max(9, (int)lround(dpx(13) * z)), FontStyleBold, UnitPixel);
     StringFormat sfC; sfC.SetAlignment(StringAlignmentCenter); sfC.SetLineAlignment(StringAlignmentCenter);
     StringFormat sfL; sfL.SetAlignment(StringAlignmentNear); sfL.SetLineAlignment(StringAlignmentCenter);
     SolidBrush bTxt(mkCol(cTxt)), bMut(mkCol(t.muted)), bBg(mkCol(cBg)), bPan(mkCol(t.bgPanel));
@@ -4584,18 +4795,27 @@ static void drawFlcCanvas(HDC dc, const RECT &er, const ThemeColors &t)
             for (size_t k = 0; k < ns[u].kids.size(); k++) { sum += self(self, ns[u].kids[k]); if (k + 1 < ns[u].kids.size()) sum += rowGap; }
             return ns[u].subH = std::max(ns[u].h, sum);
         };
-        std::vector<float> maxWAtDepth(16, 0.0f);
-        for (auto &n : ns) if (n.depth < 16) maxWAtDepth[n.depth] = std::max(maxWAtDepth[n.depth], n.w);
-        std::vector<float> colX(16, 0.0f);
-        for (int d = 1; d < 16; d++) colX[d] = colX[d - 1] + maxWAtDepth[d - 1] + colGap;
-        float totalH = calcH(calcH, 0);
+        int maxD = 0;
+        for (auto &n : ns) maxD = std::max(maxD, n.depth);
+        std::vector<float> maxWAtDepth((size_t)maxD + 1, 0.0f);
+        for (auto &n : ns) maxWAtDepth[n.depth] = std::max(maxWAtDepth[n.depth], n.w);
+        std::vector<float> colX((size_t)maxD + 1, 0.0f);
+        for (int d = 1; d <= maxD; d++) colX[d] = colX[d - 1] + maxWAtDepth[d - 1] + colGap;
         auto place = [&](auto &&self, int u, float topY) -> void {
-            ns[u].x = colX[std::min(15, ns[u].depth)];
+            ns[u].x = colX[ns[u].depth];
             ns[u].y = topY + (ns[u].subH - ns[u].h) * 0.5f;
             float cy = topY;
             for (int v : ns[u].kids) { self(self, v, cy); cy += ns[v].subH + rowGap; }
         };
-        place(place, 0, 0.0f);
+        float totalH = 0.0f;
+        for (int i = 0; i < (int)ns.size(); i++)
+        {
+            if (ns[i].parent >= 0) continue;
+            float hSub = calcH(calcH, i);
+            place(place, i, totalH);
+            totalH += hSub + rowGap * 2.0f;
+        }
+        if (totalH > 0.0f) totalH -= rowGap * 2.0f;
         float maxX = 0; for (auto &n : ns) maxX = std::max(maxX, n.x + n.w);
         float ox = left + (cw - maxX) * 0.5f + gFlcPanX;
         float oy = top + (ch - totalH) * 0.5f + gFlcPanY;
@@ -4728,7 +4948,7 @@ static void drawFlcCanvas(HDC dc, const RECT &er, const ThemeColors &t)
     float ox = left + cw * 0.5f + gFlcPanX;
     float oy = top + (ch - totalH) * 0.5f + gFlcPanY;
     // Auto-fit large diagrams cleanly inside viewport when at default zoom
-    if (gFlcZoom == 1.0f && (totalH > ch - dpx(64) || totalW > cw - dpx(64)))
+    if (fabsf(gFlcZoom - 1.0f) < 0.01f && (totalH > ch - dpx(64) || totalW > cw - dpx(64)))
     {
         float fit = std::max(0.50f, std::min((cw - dpx(64)) / std::max(1.0f, totalW), (ch - dpx(64)) / std::max(1.0f, totalH)));
         float oy0 = top + (ch - totalH * fit) * 0.5f + gFlcPanY;
@@ -4856,7 +5076,16 @@ static void ensureBackbuffer(HDC ref, int w, int h)
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
-    gBackBmp = CreateDIBSection(ref, &bi, DIB_RGB_COLORS, (void **)&gBackBits, NULL, 0);
+    void *bits = NULL;
+    gBackBmp = CreateDIBSection(ref, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    gBackBits = (uint32_t *)bits;
+    if (!gBackDC || !gBackBmp || !gBackBits)
+    {
+        if (gBackDC) { DeleteDC(gBackDC); gBackDC = NULL; }
+        if (gBackBmp) { DeleteObject(gBackBmp); gBackBmp = NULL; }
+        gBackBits = NULL; gBackW = gBackH = 0;
+        return;
+    }
     SelectObject(gBackDC, gBackBmp);
     gBackW = w;
     gBackH = h;
@@ -4993,7 +5222,7 @@ static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
             float gr = in2[oi] * kIn + out2[oi] * kOut;
             float gg = in2[oi + 1] * kIn + out2[oi + 1] * kOut;
             float gb = in2[oi + 2] * kIn + out2[oi + 2] * kOut;
-            if (gr < 0.6f && gg < 0.6f && gb < 0.6f) continue;
+            if (gr < 0.6f && gg < 0.6f && gb < 0.6f) { row[x] |= 0xFF000000u; continue; }
             uint32_t px = row[x];
             int r = (int)((px >> 16) & 0xFF) + (int)gr; if (r > 255) r = 255;
             int g = (int)((px >> 8) & 0xFF) + (int)gg;  if (g > 255) g = 255;
@@ -5104,11 +5333,12 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
             for (int x = x0; x < x1; x++)
             {
                 int n = ((int)gNoise[ny | (x & 255)] * amp) >> 7;
-                if (!n) continue;
+                if (!n) { row[x] |= 0xFF000000u; continue; }
                 uint32_t px = row[x];
                 int r = (int)((px >> 16) & 0xFF) + n; if ((unsigned)r > 255u) r = r < 0 ? 0 : 255;
                 int g = (int)((px >> 8) & 0xFF) + n;  if ((unsigned)g > 255u) g = g < 0 ? 0 : 255;
                 int b = (int)(px & 0xFF) + n;         if ((unsigned)b > 255u) b = b < 0 ? 0 : 255;
+                if (r == 13 && g == 11 && b == 12) r = 14; // Avoid Windows PrintWindow/DWM colorkey RGB(13,11,12).
                 row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
             }
             continue;
@@ -5130,11 +5360,12 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
             int gg = (rA[iA + 1] * w00 + rA[iB + 1] * w10 + rB[iA + 1] * w01 + rB[iB + 1] * w11) >> 8;
             int gb = (rA[iA + 2] * w00 + rA[iB + 2] * w10 + rB[iA + 2] * w01 + rB[iB + 2] * w11) >> 8;
             int n = doNoise ? (((int)gNoise[ny | (x & 255)] * amp) >> 7) : 0;
-            if ((gr | gg | gb | n) == 0) continue;
+            if ((gr | gg | gb | n) == 0) { row[x] |= 0xFF000000u; continue; }
             uint32_t px = row[x];
             int r = (int)((px >> 16) & 0xFF) + gr + n; if ((unsigned)r > 255u) r = r < 0 ? 0 : 255;
             int g = (int)((px >> 8) & 0xFF) + gg + n;  if ((unsigned)g > 255u) g = g < 0 ? 0 : 255;
             int b = (int)(px & 0xFF) + gb + n;         if ((unsigned)b > 255u) b = b < 0 ? 0 : 255;
+            if (r == 13 && g == 11 && b == 12) r = 14; // Avoid Windows PrintWindow/DWM colorkey RGB(13,11,12).
             row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
         }
     }
@@ -5147,6 +5378,14 @@ static void ensureEdCache(HDC ref, int cw, int ch)
     if (gEdCacheBmp) { DeleteObject(gEdCacheBmp); gEdCacheBmp = NULL; }
     gEdCacheDC = CreateCompatibleDC(ref);
     gEdCacheBmp = CreateCompatibleBitmap(ref, cw, ch);
+    if (!gEdCacheDC || !gEdCacheBmp)
+    {
+        if (gEdCacheDC) { DeleteDC(gEdCacheDC); gEdCacheDC = NULL; }
+        if (gEdCacheBmp) { DeleteObject(gEdCacheBmp); gEdCacheBmp = NULL; }
+        gEdCacheW = gEdCacheH = 0;
+        gEdCacheValid = false;
+        return;
+    }
     SelectObject(gEdCacheDC, gEdCacheBmp);
     gEdCacheW = cw;
     gEdCacheH = ch;
@@ -5274,7 +5513,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             if (scrollDy > 0)
             {
                 BitBlt(dc, ecX, ecY, ecW, ecH - scrollDy, gEdCacheDC, 0, scrollDy, SRCCOPY);
-                drawY0 = std::max(ecY, ecY + ecH - scrollDy - (gSet.haloMode ? dpx(24) : 0));
+                drawY0 = std::max(ecY, ecY + ecH - scrollDy - (gSet.haloMode ? std::max(dpx(44), 40) : 0));
                 drawY1 = ecY + ecH;
             }
             else
@@ -5282,7 +5521,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 int ad = -scrollDy;
                 BitBlt(dc, ecX, ecY + ad, ecW, ecH - ad, gEdCacheDC, 0, 0, SRCCOPY);
                 drawY0 = ecY;
-                drawY1 = std::min(ecY + ecH, ecY + ad + (gSet.haloMode ? dpx(24) : 0));
+                drawY1 = std::min(ecY + ecH, ecY + ad + (gSet.haloMode ? std::max(dpx(44), 40) : 0));
             }
             fillRectFast(dc, RECT{ecX, drawY0, ecX + ecW, drawY1}, t.bgEditor);
         }
@@ -5367,8 +5606,17 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                     ed.blockAt[r] = ib ? 1 : 0;
                     const std::wstring &ln = ed.lines[r];
                     if (ln.size() > 4000) continue;
-                    for (size_t i = 0; i + 1 < ln.size(); i++)
+                    wchar_t inStr = 0;
+                    for (size_t i = 0; i < ln.size(); i++)
                     {
+                        if (inStr)
+                        {
+                            if (ln[i] == L'\\' && i + 1 < ln.size()) { i++; continue; }
+                            if (ln[i] == inStr) inStr = 0;
+                            continue;
+                        }
+                        if (!ib && (ln[i] == L'"' || ln[i] == L'\'')) { inStr = ln[i]; continue; }
+                        if (i + 1 >= ln.size()) break;
                         if (!ib && ln[i] == L'/' && ln[i + 1] == L'/') break;
                         if (!ib && ln[i] == L'/' && ln[i + 1] == L'*') { ib = true; i++; }
                         else if (ib && ln[i] == L'*' && ln[i + 1] == L'/') { ib = false; i++; }
@@ -5427,10 +5675,10 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                     size_t fp = std::min((size_t)vr.col0, ln.size());
                     while ((fp = ln.find(gFindQuery, fp)) != std::wstring::npos && (int)fp < rowEndCol)
                     {
-                        int fx0 = drawX0 + (int)fp * gCharW;
+                        int fx0 = std::max(codeX, drawX0 + (int)fp * gCharW);
                         if (fx0 > er.right) break;
-                        int fx1 = drawX0 + std::min(rowEndCol, (int)(fp + gFindQuery.size())) * gCharW;
-                        roundFill(dc, RECT{fx0, rowTop + 1, fx1, rowTop + gLineH - 1}, dpx(3), t.selBg, t.accent);
+                        int fx1 = std::min((int)er.right, drawX0 + std::min(rowEndCol, (int)(fp + gFindQuery.size())) * gCharW);
+                        if (fx1 > fx0) roundFill(dc, RECT{fx0, rowTop + 1, fx1, rowTop + gLineH - 1}, dpx(3), t.selBg, t.accent);
                         fp += gFindQuery.size();
                     }
                 }
@@ -5442,7 +5690,8 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                         if (bp.row == r && bp.col >= vr.col0 && bp.col < rowEndCol)
                         {
                             int bx = drawX0 + bp.col * gCharW;
-                            roundFill(dc, RECT{bx, rowTop + 1, bx + gCharW, rowTop + gLineH - 1}, dpx(2), t.lineHl, t.accent);
+                            if (bx + gCharW > codeX && bx < er.right)
+                                roundFill(dc, RECT{std::max(codeX, bx), rowTop + 1, std::min((int)er.right, bx + gCharW), rowTop + gLineH - 1}, dpx(2), t.lineHl, t.accent);
                         }
                     }
                 }
@@ -5511,9 +5760,12 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         {
             GdiFlush();
             ensureEdCache(dc, ecW, ecH);
-            BitBlt(gEdCacheDC, 0, 0, ecW, ecH, dc, ecX, ecY, SRCCOPY);
-            gEdCacheKey = std::move(ck);
-            gEdCacheValid = true;
+            if (gEdCacheDC && gEdCacheBmp)
+            {
+                BitBlt(gEdCacheDC, 0, 0, ecW, ecH, dc, ecX, ecY, SRCCOPY);
+                gEdCacheKey = std::move(ck);
+                gEdCacheValid = true;
+            }
         }
     }
 
@@ -5623,11 +5875,13 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
 
         SelectObject(dc, gFontUI);
         SetTextAlign(dc, TA_LEFT | TA_TOP);
+        int acBase = std::max(0, std::min(ed.acSel - show + 1, (int)ed.acList.size() - show));
         for (int i = 0; i < show; i++)
         {
-            const Snippet *s = ed.acList[i];
+            int idx = acBase + i;
+            const Snippet *s = ed.acList[idx];
             int ry = py + dpx(2) + i * rowH;
-            if (i == ed.acSel)
+            if (idx == ed.acSel)
                 roundFill(dc, RECT{px + dpx(3), ry + 1, px + pw - dpx(3), ry + rowH - 1}, dpx(4), t.selBg);
             SetTextColor(dc, t.text);
             RECT tr{px + dpx(10), ry, px + dpx(105), ry + rowH};
@@ -5789,7 +6043,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         int expL = gExpRect.left + (gSet.expSide == 1 ? 1 : 0);
         int expR = gExpRect.right - (gSet.expSide == 0 ? 1 : 0);
         bool multiSel = (gExpSelSet.size() > 1);
-        float ghostPulse = creatingInDir ? (0.5f + 0.5f * cosf((float)fmod(nowSec(), 0.75) / 0.75f * 6.2831853f)) : 1.0f;
+        float ghostPulse = creatingInDir ? (0.5f + 0.5f * cosf((float)fmod(nowSec(), 1.35) / 1.35f * 6.2831853f)) : 1.0f;
         auto mixRgb = [](COLORREF a, COLORREF b, float f) {
             return RGB((int)(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * f),
                        (int)(GetGValue(a) + (GetGValue(b) - GetGValue(a)) * f),
@@ -5880,12 +6134,12 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         }
         SelectClipRgn(dc, NULL);
         // Explorer sleek monochrome scrollbar
-        if ((int)disp.size() > vis)
+        if ((int)disp.size() > vis && gExpRect.bottom - y0 > dpx(8))
         {
             int sbW = dpx(5), sbX = gExpRect.right - sbW - dpx(4);
             int trackH = gExpRect.bottom - y0;
             gExpSbTrack = {sbX - dpx(3), y0, gExpRect.right, gExpRect.bottom};
-            int thH = std::max(dpx(24), trackH * vis / (int)disp.size());
+            int thH = std::min(trackH, std::max(dpx(24), trackH * vis / (int)disp.size()));
             int maxS = std::max(1, (int)disp.size() - vis);
             int thY = y0 + (int)((trackH - thH) * std::clamp(gExpScrollAnim / maxS, 0.0, 1.0));
             gExpSbThumb = {sbX, thY, sbX + sbW, thY + thH};
@@ -6151,7 +6405,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 int cEnd = (row.srcIdx == sb.row) ? sb.col : (row.col0 + row.len);
                 cStart = std::max(cStart, row.col0);
                 cEnd = std::min(cEnd, row.col0 + row.len);
-                if (cEnd > cStart || (row.srcIdx < sb.row && row.col0 + row.len == cEnd))
+                if (cEnd > cStart || (row.srcIdx < sb.row && cStart <= row.col0 + row.len && row.col0 + row.len == cEnd))
                 {
                     int x0 = bodyLeft + (int)lround((cStart - row.col0) * adv);
                     int x1 = bodyLeft + (int)lround((cEnd - row.col0) * adv);
@@ -6195,7 +6449,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     // Built-in rounded Keyboard Shortcuts modal (Ctrl+K)
     if (gShortcutsOpen)
     {
-        int pw = std::min(dpx(640), w - dpx(40)), ph = dpx(404);
+        int pw = std::min(dpx(640), w - dpx(40)), ph = std::min(dpx(404), std::max(dpx(200), h - dpx(24)));
         int px = (w - pw) / 2, py = (h - ph) / 2;
         gShortcutsRc = {px, py, px + pw, py + ph};
         drawShadow(dc, gShortcutsRc, dpx(10));
@@ -6235,7 +6489,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     if (gSettingsOpen)
     {
         int pw = std::min(dpx(660), w - dpx(40));
-        int ph = dpx(586);
+        int ph = std::min(dpx(586), std::max(dpx(260), h - dpx(24)));
         int px = (w - pw) / 2, py = (h - ph) / 2;
         gSetPanelRc = {px, py, px + pw, py + ph};
         drawShadow(dc, gSetPanelRc, dpx(10));
@@ -6377,7 +6631,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             SetTextColor(dc, t.text);
             RECT lr{px + dpx(20), ry, px + dpx(155), ry + rh};
             DrawTextW(dc, L"Theme", -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            RECT track{px + pw - dpx(522), ry + dpx(3), px + pw - dpx(20), ry + rh - dpx(3)};
+            RECT track{std::max((int)(px + dpx(110)), (int)(px + pw - dpx(522))), ry + dpx(3), px + pw - dpx(20), ry + rh - dpx(3)};
             roundFill(dc, track, dpx(8), t.bgEditor, t.border);
             int segW = (track.right - track.left - dpx(6)) / 5;
             for (int ti = 0; ti < 5; ti++)
@@ -6427,8 +6681,8 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         gSetHits.push_back({cb, 12});
         ry += dpx(52);
         RECT fb{px + dpx(20), ry, px + pw - dpx(20), ry + dpx(36)};
-        std::wstring showF = gFlagsEditing ? gFlagsEditBuf : (gSet.compFlags.empty() ? L"-std=c++17 -O2" : gSet.compFlags);
-        drawNotchedInput(dc, fb, L"Compiler flags (default: -std=c++17 -O2)", showF, gFlagsEditing, t.bgPanel, t, 9);
+        std::wstring showF = gFlagsEditing ? gFlagsEditBuf : (gSet.compFlags.empty() ? L"-O2" : gSet.compFlags);
+        drawNotchedInput(dc, fb, L"Compiler flags (default: -O2)", showF, gFlagsEditing, t.bgPanel, t, 9);
         gSetHits.push_back({fb, 32});
     }
 
@@ -6710,14 +6964,15 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         {
             std::vector<std::pair<std::wstring, std::wstring>> segs;
             std::wstring cur = gPickDir, acc;
-            size_t i = 0;
+            bool isUnc = (cur.rfind(L"\\\\", 0) == 0);
+            size_t i = isUnc ? 2 : 0;
             while (i < cur.size())
             {
                 size_t j = cur.find_first_of(L"\\/", i);
                 std::wstring part = (j == std::wstring::npos) ? cur.substr(i) : cur.substr(i, j - i);
                 if (!part.empty())
                 {
-                    if (acc.empty()) acc = (part.size() == 2 && part[1] == L':') ? (part + L"\\") : part;
+                    if (acc.empty()) acc = isUnc ? (L"\\\\" + part) : ((part.size() == 2 && part[1] == L':') ? (part + L"\\") : part);
                     else acc += (acc.back() == L'\\' ? L"" : L"\\") + part;
                     segs.push_back({part, acc});
                 }
@@ -6801,9 +7056,9 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         if ((int)gPickList.size() > vis)
         {
             int sbW = dpx(5), sbX = gPickListRc.right - sbW - dpx(3);
-            int th = gPickListRc.bottom - gPickListRc.top - dpx(8);
-            int thH = std::max(dpx(22), th * vis / (int)gPickList.size());
-            int thY = gPickListRc.top + dpx(4) + (int)((th - thH) * (gPickScrollAnim / std::max(1, maxS)));
+            int th = std::max(0, (int)(gPickListRc.bottom - gPickListRc.top - dpx(8)));
+            int thH = std::min(th, std::max(dpx(22), th * vis / (int)gPickList.size()));
+            int thY = gPickListRc.top + dpx(4) + (int)(std::max(0, th - thH) * (gPickScrollAnim / std::max(1, maxS)));
             Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
             GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, sbW * 0.5f);
             SolidBrush sb(sbThumbColor(false)); sbg.FillPath(&sb, &gp);
@@ -6900,7 +7155,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         else if (ty == MB_YESNO) { btnIds[btnCnt++] = IDYES; btnIds[btnCnt++] = IDNO; }
         else if (ty == MB_OKCANCEL) { btnIds[btnCnt++] = IDOK; btnIds[btnCnt++] = IDCANCEL; }
         else { btnIds[btnCnt++] = IDOK; }
-        int mh = pad + titleH + dpx(8) + textH + dpx(20) + btnH + pad;
+        int mh = std::min(std::max(dpx(120), h - dpx(24)), pad + titleH + dpx(8) + textH + dpx(20) + btnH + pad);
         int mx = (w - mw) / 2, my = (h - mh) / 2;
         gModalRc = {mx, my, mx + mw, my + mh};
         drawShadow(dc, gModalRc, dpx(12));
@@ -6990,6 +7245,7 @@ static std::wstring consoleSelectedText(const std::vector<std::wstring> &lines, 
     ConsolePos a = sel.anc, b = sel.cur;
     if (b < a) std::swap(a, b);
     auto lineAt = [&](int r) -> const std::wstring & {
+        if (r == gSecInpSrcIdx) return gSecInpCopy;
         if (r >= 0 && r < (int)lines.size()) return lines[r];
         return gSecInpCopy;
     };
@@ -7116,6 +7372,13 @@ static void consoleSelectAll(bool isTerm)
     int lastCol = (gSecInpSrcIdx >= 0) ? (int)gSecInpCopy.size() : (lines.empty() ? 0 : (int)lines.back().size());
     sel.anc = {0, 0}; sel.cur = {lastRow, lastCol}; sel.active = !(sel.anc == sel.cur);
 }
+static void commitSettingsEdits()
+{
+    bool dirty = false;
+    if (gCompEditing) { gSet.compiler = gCompEditBuf; gCompilerPath = resolveCompilerPath(gSet.compiler); gCompEditing = false; dirty = true; }
+    if (gFlagsEditing) { gSet.compFlags = gFlagsEditBuf; gFlagsEditing = false; dirty = true; }
+    if (dirty) saveSettings();
+}
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     if (gModal.active && m != WM_PAINT)
@@ -7197,6 +7460,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         case WM_NCCALCSIZE:
         case WM_GETMINMAXINFO:
+        case WM_CAPTURECHANGED:
+        case WM_SIZE:
         case WM_DPICHANGED:
         case WM_DESTROY:
         case WM_APP_OUT:
@@ -7270,7 +7535,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (curPx != prevPx)
             {
                 float dsy = (float)(curPx - prevPx);
-                if (gCaretLeadY >= 0.0f) { gCaretLeadY -= dsy; gCaretTrailY -= dsy; gCaretTY -= dsy; }
+                if (gCaretLeadX >= 0.0f) { gCaretLeadY -= dsy; gCaretTrailY -= dsy; gCaretTY -= dsy; }
                 needPaint = true;
             }
         }
@@ -7430,7 +7695,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             if (tick)
             {
-                if (gInBg.valid && gInBg.rc.right > gInBg.rc.left && gInBg.rc.bottom > gInBg.rc.top)
+                if (!gSettingsOpen && !gShortcutsOpen && !gPickOpen && !gModal.active && gCtxOpen == 0 && gMenuOpen < 0 &&
+                    gInBg.valid && gInBg.rc.right > gInBg.rc.left && gInBg.rc.bottom > gInBg.rc.top)
                 {
                     gInCaretFastPending = true;
                     InvalidateRect(h, &gInBg.rc, FALSE);
@@ -7440,7 +7706,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         // Smart idle caret throttling: Solid=0 Hz, Classic blink=2 Hz, Smooth breathe=~30 Hz (caret-only dirty rect!)
         bool edCaretVis = !ed.isBinary && !(ed.flcType != 0 && !gFlcSource) && gSecFocus == 0 &&
-                          !gPickOpen && !gSettingsOpen && !gShortcutsOpen && gMenuOpen < 0 && GetFocus() == h &&
+                          !gPickOpen && !gSettingsOpen && !gShortcutsOpen && gMenuOpen < 0 && gCtxOpen == 0 && GetFocus() == h &&
                           !anyTextInputActive();
         bool caretOnly = false;
         double idle = now - gLastMoveSec;
@@ -7562,6 +7828,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     case WM_MBUTTONDOWN:
     {
+        if (gPickOpen || gQuickOpen || gSettingsOpen || gShortcutsOpen || gMenuOpen >= 0 || gCtxOpen != 0) return 0;
         if (gSecOpen && gSecTab == 1)
         {
             POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
@@ -7595,6 +7862,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             return 0;
         }
+        commitSettingsEdits();
         gMenuOpen = -1; gSettingsOpen = false; gShortcutsOpen = false;
         if (my < topBarH()) return 0;
         if (gExpOpen && !gExpRoot.empty() && PtInRect(&gExpRect, pt))
@@ -7717,14 +7985,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                     else if (act == 13) { gFindOpen = true; gReplaceOpen = true; gFocusReplace = !gFindQuery.empty(); gGotoOpen = false; syncInCursor(gFocusReplace ? 10 : 1, gFocusReplace ? gReplaceText : gFindQuery, true); }
                     else if (act == 14) { gGotoOpen = true; gFindOpen = false; gReplaceOpen = false; gGotoText.clear(); syncInCursor(2, gGotoText, true); }
                     else if (act == 15) toggleComment();
-                    else if (act == 20) { if (gExpRoot.empty()) openFolderDialog(); else gExpOpen = !gExpOpen; }
-                    else if (act == 21) { gSecOpen = !gSecOpen; if (gSecOpen && gSecTab == 1) startTerminal(curTerm()); }
-                    else if (act == 22) { startRun(); }
+                    else if (act == 20) { if (gExpRoot.empty()) openFolderDialog(); else { gExpOpen = !gExpOpen; if (!gExpOpen) gExpFocus = false; } }
+                    else if (act == 21) { gSecOpen = !gSecOpen; if (gSecOpen && gSecTab == 1) startTerminal(curTerm()); if (!gSecOpen) gSecFocus = 0; gVisValid = false; }
+                    else if (act == 22) { if (gRunning) stopRun(); else startRun(); }
                     else if (act == 23) { gShortcutsOpen = true; gSettingsOpen = false; }
                     else if (act == 24) { applyTheme(h, (gThemeIdx + 1) % 5); saveSettings(); }
-                    else if (act == 25) { gFontPt = std::min(32, gFontPt + 1); rebuildFonts(); saveSettings(); }
-                    else if (act == 26) { gFontPt = std::max(8, gFontPt - 1); rebuildFonts(); saveSettings(); }
-                    else if (act == 27) { gFontPt = 11; rebuildFonts(); saveSettings(); }
+                    else if (act == 25) { gFontPt = std::min(32, gFontPt + 1); rebuildFonts(); gVisValid = false; saveSettings(); }
+                    else if (act == 26) { gFontPt = std::max(8, gFontPt - 1); rebuildFonts(); gVisValid = false; saveSettings(); }
+                    else if (act == 27) { gFontPt = 11; rebuildFonts(); gVisValid = false; saveSettings(); }
                     InvalidateRect(h, NULL, FALSE);
                     return 0;
                 }
@@ -7766,7 +8034,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (PtInRect(&gTopBtns[0], pt)) { ShowWindow(h, SW_MINIMIZE); return 0; }
             if (PtInRect(&gTopBtns[1], pt)) { ShowWindow(h, IsZoomed(h) ? SW_RESTORE : SW_MAXIMIZE); return 0; }
             if (PtInRect(&gTopBtns[2], pt)) { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }
-            if (PtInRect(&gTopBtns[3], pt)) { gSettingsOpen = !gSettingsOpen; gMenuOpen = -1; gCompEditing = false; gFlagsEditing = false; InvalidateRect(h, NULL, FALSE); return 0; }
+            if (gPickOpen || gQuickOpen || gShortcutsOpen) return 0;
+            if (PtInRect(&gTopBtns[3], pt)) { commitSettingsEdits(); gSettingsOpen = !gSettingsOpen; gMenuOpen = -1; InvalidateRect(h, NULL, FALSE); return 0; }
             if (PtInRect(&gTopBtns[4], pt)) { if (gRunning) stopRun(); else startRun(); InvalidateRect(h, NULL, FALSE); return 0; }
             for (int i = 0; i < 3; i++)
                 if (PtInRect(&gTopBtns[5 + i], pt)) { gSettingsOpen = false; gMenuOpen = i; gMenuHover = -1; InvalidateRect(h, NULL, FALSE); return 0; }
@@ -7817,7 +8086,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             gPickFileEdit = false;
             if (PtInRect(&gPickListRc, pt))
             {
-                int idx = gPickScroll + (my - (gPickListRc.top + dpx(4))) / dpx(24);
+                int idx = (my >= gPickListRc.top + dpx(4)) ? (gPickScroll + (my - (gPickListRc.top + dpx(4))) / dpx(24)) : -1;
                 if (idx >= 0 && idx < (int)gPickList.size())
                 {
                     const auto &en = gPickList[idx];
@@ -7882,8 +8151,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             if (!PtInRect(&gSetPanelRc, pt))
             {
-                if (gCompEditing) { gSet.compiler = gCompEditBuf; gCompilerPath = resolveCompilerPath(gSet.compiler); gCompEditing = false; saveSettings(); }
-                if (gFlagsEditing) { gSet.compFlags = gFlagsEditBuf; gFlagsEditing = false; saveSettings(); }
+                commitSettingsEdits();
                 gSettingsOpen = false; InvalidateRect(h, NULL, FALSE); return 0;
             }
             for (const auto &hit : gSetHits)
@@ -7892,18 +8160,19 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 {
                     if (hit.second == 31)
                     {
+                        commitSettingsEdits();
                         gSetSliderDrag = 31;
                         const RECT &tr = gSliderRc[0];
-                        double frac = std::clamp((double)(mx - tr.left) / std::max(1, (int)(tr.right - tr.left)), 0.0, 1.0);
+                        int padK = dpx(6);
+                        double frac = std::clamp((double)(mx - (tr.left + padK)) / std::max(1, (int)(tr.right - tr.left) - padK * 2), 0.0, 1.0);
                         gSet.haloUiPct = std::clamp((int)lround(frac * 40.0) * 5, 0, 200);
                         SetCapture(h);
                         InvalidateRect(h, NULL, FALSE);
                         return 0;
                     }
-                    if (hit.second == 12) { if (gFlagsEditing) { gSet.compFlags = gFlagsEditBuf; gFlagsEditing = false; saveSettings(); } gCompEditing = true; gCompEditBuf = gSet.compiler; syncInCursor(4, gCompEditBuf, true); InvalidateRect(h, NULL, FALSE); return 0; }
-                    if (hit.second == 32) { if (gCompEditing) { gSet.compiler = gCompEditBuf; gCompilerPath = resolveCompilerPath(gSet.compiler); gCompEditing = false; saveSettings(); } gFlagsEditing = true; gFlagsEditBuf = gSet.compFlags; syncInCursor(9, gFlagsEditBuf, true); InvalidateRect(h, NULL, FALSE); return 0; }
-                    if (gCompEditing) { gSet.compiler = gCompEditBuf; gCompilerPath = resolveCompilerPath(gSet.compiler); gCompEditing = false; }
-                    if (gFlagsEditing) { gSet.compFlags = gFlagsEditBuf; gFlagsEditing = false; }
+                    if (hit.second == 12) { if (gFlagsEditing) { gSet.compFlags = gFlagsEditBuf; gFlagsEditing = false; saveSettings(); } if (!gCompEditing) { gCompEditing = true; gCompEditBuf = gSet.compiler; } syncInCursor(4, gCompEditBuf, true); InvalidateRect(h, NULL, FALSE); return 0; }
+                    if (hit.second == 32) { if (gCompEditing) { gSet.compiler = gCompEditBuf; gCompilerPath = resolveCompilerPath(gSet.compiler); gCompEditing = false; saveSettings(); } if (!gFlagsEditing) { gFlagsEditing = true; gFlagsEditBuf = gSet.compFlags; } syncInCursor(9, gFlagsEditBuf, true); InvalidateRect(h, NULL, FALSE); return 0; }
+                    commitSettingsEdits();
                     if (hit.second >= 20 && hit.second <= 24) { applyTheme(h, hit.second - 20); }
                     else if (hit.second == 13) { gSet.wordWrap = !gSet.wordWrap; gVisValid = false; }
                     else if (hit.second == 14) gSet.haloMode = !gSet.haloMode;
@@ -8042,7 +8311,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (gSecTab == 1 && PtInRect(&gSecShellRc, pt))
             {
                 gTermShells = detectShells();
-                gCtxOpen = 3; gCtxX = gSecShellRc.left; gCtxY = gSecShellRc.bottom + dpx(4); gCtxHover = -1;
+                if (!gTermShells.empty())
+                {
+                    gCtxOpen = 3; gCtxX = gSecShellRc.left; gCtxY = gSecShellRc.bottom + dpx(4); gCtxHover = -1;
+                }
                 InvalidateRect(h, NULL, FALSE); return 0;
             }
             if (gSecTab == 1)
@@ -8050,15 +8322,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 for (int ti = 0; ti < (int)gTermTabs.size() && ti < kMaxTermTabs; ti++)
                 {
                     if (gTermTabCloseRc[ti].right > gTermTabCloseRc[ti].left && PtInRect(&gTermTabCloseRc[ti], pt))
-                    { closeTermTab(ti); InvalidateRect(h, NULL, FALSE); return 0; }
+                    { closeTermTab(ti); gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); InvalidateRect(h, NULL, FALSE); return 0; }
                     if (PtInRect(&gTermTabRc[ti], pt))
-                    { gTermIdx = ti; gSecFocus = 2; startTerminal(curTerm()); InvalidateRect(h, NULL, FALSE); return 0; }
+                    { gTermIdx = ti; gSecFocus = 2; gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); startTerminal(curTerm()); InvalidateRect(h, NULL, FALSE); return 0; }
                 }
                 if (gTermAddRc.right > gTermAddRc.left && PtInRect(&gTermAddRc, pt))
-                { addTermTab(); gSecFocus = 2; InvalidateRect(h, NULL, FALSE); return 0; }
+                { addTermTab(); gSecFocus = 2; gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); InvalidateRect(h, NULL, FALSE); return 0; }
             }
             for (int ti = 0; ti < 2; ti++)
-                if (PtInRect(&gSecTabRc[ti], pt)) { gSecTab = ti; gSecFocus = ti + 1; if (ti == 1) startTerminal(curTerm()); InvalidateRect(h, NULL, FALSE); return 0; }
+                if (PtInRect(&gSecTabRc[ti], pt)) { gSecTab = ti; gSecFocus = ti + 1; gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); if (ti == 1) startTerminal(curTerm()); InvalidateRect(h, NULL, FALSE); return 0; }
             if (PtInRect(&gSecHeadRect, pt))
             {
                 gSecDockDrag = true; gSecDockActive = false;
@@ -8127,7 +8399,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (gPickOpen || gSettingsOpen || gMenuOpen >= 0 || my < topBarH() ||
             (gExpOpen && !gExpRoot.empty() && PtInRect(&gExpRect, POINT{mx, my})))
             return WndProc(h, WM_LBUTTONDOWN, w, l);
-        if (ed.isBinary || gShortcutsOpen || gCtxOpen != 0 ||
+        if (ed.isBinary || gShortcutsOpen || gQuickOpen || gCtxOpen != 0 ||
+            (gFindOpen && (PtInRect(&gFindInputRc, POINT{mx, my}) || (gReplaceOpen && (PtInRect(&gReplaceInputRc, POINT{mx, my}) || PtInRect(&gReplaceBtnRc, POINT{mx, my}) || PtInRect(&gReplaceAllBtnRc, POINT{mx, my}))))) ||
             (gSecOpen && PtInRect(&gSecRect, POINT{mx, my})) ||
             (ed.flcType != 0 && !gFlcSource))
             return 0;
@@ -8146,7 +8419,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (gSetSliderDrag == 31)
         {
             const RECT &tr = gSliderRc[0];
-            double frac = std::clamp((double)(mx - tr.left) / std::max(1, (int)(tr.right - tr.left)), 0.0, 1.0);
+            int padK = dpx(6);
+            double frac = std::clamp((double)(mx - (tr.left + padK)) / std::max(1, (int)(tr.right - tr.left) - padK * 2), 0.0, 1.0);
             int val = std::clamp((int)lround(frac * 40.0) * 5, 0, 200);
             if (gSet.haloUiPct != val) { gSet.haloUiPct = val; InvalidateRect(h, NULL, FALSE); }
             return 0;
@@ -8224,7 +8498,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (gExpDockActive) { gExpDockPreview = (mx < cr.right / 2) ? 0 : 1; InvalidateRect(h, NULL, FALSE); }
             return 0;
         }
-        if (gSecOpen && ((gSecTab == 1 && !gTermTabs.empty() && curTerm().sel.dragging) || (gSecTab == 0 && gOutSel.dragging)))
+        if ((gSecTab == 1 && !gTermTabs.empty() && curTerm().sel.dragging) || (gSecTab == 0 && gOutSel.dragging))
         {
             ConsoleSel &sel = (gSecTab == 1) ? curTerm().sel : gOutSel;
             int &sc = (gSecTab == 1) ? curTerm().scroll : gOutScroll;
@@ -8262,15 +8536,19 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 InvalidateRect(h, NULL, FALSE);
             }
         }
-        else if (gPickOpen && PtInRect(&gPickRc, pt))
+        else if (gPickOpen)
         {
-            for (const auto &ph : gPickHits) if (PtInRect(&ph.first, pt)) { npkb = ph.second; break; }
-            if (PtInRect(&gPickListRc, pt))
+            if (PtInRect(&gPickRc, pt))
             {
-                int idx = gPickScroll + (my - (gPickListRc.top + dpx(4))) / dpx(24);
-                if (idx >= 0 && idx < (int)gPickList.size()) npkh = idx;
+                for (const auto &ph : gPickHits) if (PtInRect(&ph.first, pt)) { npkb = ph.second; break; }
+                if (PtInRect(&gPickListRc, pt) && my >= gPickListRc.top + dpx(4))
+                {
+                    int idx = gPickScroll + (my - (gPickListRc.top + dpx(4))) / dpx(24);
+                    if (idx >= 0 && idx < (int)gPickList.size()) npkh = idx;
+                }
             }
         }
+        else if (gQuickOpen || gShortcutsOpen) {}
         else if (gMenuOpen >= 0)
         {
             for (size_t i = 0; i < gMenuHits.size(); i++)
@@ -8336,7 +8614,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             gExpDockDrag = gExpDockActive = false;
             ReleaseCapture(); InvalidateRect(h, NULL, FALSE); return 0;
         }
-        if (gSecOpen && ((gSecTab == 1 && !gTermTabs.empty() && curTerm().sel.dragging) || (gSecTab == 0 && gOutSel.dragging)))
+        if ((gSecTab == 1 && !gTermTabs.empty() && curTerm().sel.dragging) || (gSecTab == 0 && gOutSel.dragging))
         {
             ConsoleSel &sel = (gSecTab == 1) ? curTerm().sel : gOutSel;
             sel.dragging = false;
@@ -8367,18 +8645,25 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 InvalidateRect(h, NULL, FALSE);
             }
         };
-        if (gQuickOpen && PtInRect(&gQuickListRc, pt))
+        if (gQuickOpen)
         {
-            int vis = std::max(1, (int)((gQuickListRc.bottom - gQuickListRc.top - dpx(8)) / dpx(26)));
-            stepWheel(gQuickWheelAcc, gQuickScroll, std::max(0, (int)gQuickFiltered.size() - vis));
+            if (PtInRect(&gQuickListRc, pt))
+            {
+                int vis = std::max(1, (int)((gQuickListRc.bottom - gQuickListRc.top - dpx(8)) / dpx(26)));
+                stepWheel(gQuickWheelAcc, gQuickScroll, std::max(0, (int)gQuickFiltered.size() - vis));
+            }
             return 0;
         }
-        if (gPickOpen && PtInRect(&gPickListRc, pt))
+        if (gPickOpen)
         {
-            int vis = std::max(1, (int)((gPickListRc.bottom - gPickListRc.top - dpx(8)) / dpx(24)));
-            stepWheel(gPickWheelAcc, gPickScroll, std::max(0, (int)gPickList.size() - vis));
+            if (PtInRect(&gPickListRc, pt))
+            {
+                int vis = std::max(1, (int)((gPickListRc.bottom - gPickListRc.top - dpx(8)) / dpx(24)));
+                stepWheel(gPickWheelAcc, gPickScroll, std::max(0, (int)gPickList.size() - vis));
+            }
             return 0;
         }
+        if (gSettingsOpen || gShortcutsOpen || gMenuOpen >= 0 || gCtxOpen != 0) return 0;
         if (gExpOpen && !gExpRoot.empty() && PtInRect(&gExpRect, pt))
         {
             const auto &list = expActiveList();
@@ -8455,6 +8740,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 SetCursor(LoadCursorW(NULL, PtInRect(&gQuickListRc, pt) ? IDC_HAND : IDC_ARROW));
                 return TRUE;
             }
+            if (gShortcutsOpen) { SetCursor(LoadCursorW(NULL, IDC_ARROW)); return TRUE; }
             if (gFindOpen && (PtInRect(&gFindInputRc, pt) || (gReplaceOpen && PtInRect(&gReplaceInputRc, pt))))
             { SetCursor(LoadCursorW(NULL, IDC_IBEAM)); return TRUE; }
             if (gFindOpen && gReplaceOpen && (PtInRect(&gReplaceBtnRc, pt) || PtInRect(&gReplaceAllBtnRc, pt)))
@@ -8576,7 +8862,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         }
         gExpFocus = false;
-        if (ed.isBinary) return 0;
+        if (ed.isBinary || (ed.flcType != 0 && !gFlcSource)) return 0;
         if (gSet.autoClose && !hasSel() && isCloseDelim(ch) && ed.cur.col < (int)ed.lines[ed.cur.row].size() &&
             ed.lines[ed.cur.row][ed.cur.col] == ch)
         {
@@ -8715,6 +9001,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                                         }
                                     }
                                     for (auto &mp : gMruPaths) remapPath(mp);
+                                    for (auto &fe : gExpFlat) remapPath(fe.path);
+                                    if (!gExpAnchorPath.empty()) remapPath(gExpAnchorPath);
                                     if (!gExpSelSet.empty())
                                     {
                                         std::unordered_set<std::wstring> next;
@@ -8811,9 +9099,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             InvalidateRect(h, NULL, FALSE);
             return 0;
         }
-        if (ctrl && w == 'K') { gShortcutsOpen = !gShortcutsOpen; gSettingsOpen = false; gMenuOpen = -1; InvalidateRect(h, NULL, FALSE); return 0; }
+        if (ctrl && w == 'K') { commitSettingsEdits(); gShortcutsOpen = !gShortcutsOpen; gSettingsOpen = false; gMenuOpen = -1; InvalidateRect(h, NULL, FALSE); return 0; }
         if (gShortcutsOpen) { if (w == VK_ESCAPE) { gShortcutsOpen = false; InvalidateRect(h, NULL, FALSE); } return 0; }
-        if (ctrl && w == VK_OEM_COMMA) { gSettingsOpen = !gSettingsOpen; gShortcutsOpen = false; gMenuOpen = -1; gCompEditing = false; gFlagsEditing = false; gFindOpen = gReplaceOpen = gGotoOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
+        if (ctrl && w == VK_OEM_COMMA) { commitSettingsEdits(); gSettingsOpen = !gSettingsOpen; gShortcutsOpen = false; gMenuOpen = -1; gFindOpen = gReplaceOpen = gGotoOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
         if (gSettingsOpen)
         {
             if (gCompEditing)
@@ -8838,8 +9126,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         // Global app hotkeys work even when OUTPUT or TERMINAL has focus
         if (ctrl && w == 'R') { if (gRunning) { stopRun(); InvalidateRect(h, NULL, FALSE); } else startRun(); return 0; }
         if (ctrl && w == 'P') { gExpFocus = false; openQuickSwitch(); InvalidateRect(h, NULL, FALSE); return 0; }
-        if (ctrl && w == 'F') { gExpFocus = false; gSecFocus = 0; gFindOpen = true; gReplaceOpen = false; gFocusReplace = false; gGotoOpen = false; if (hasSel()) gFindQuery = selectedText(); syncInCursor(1, gFindQuery, true); InvalidateRect(h, NULL, FALSE); return 0; }
-        if (ctrl && w == 'H') { gExpFocus = false; gSecFocus = 0; gFindOpen = true; gReplaceOpen = true; gGotoOpen = false; if (hasSel()) gFindQuery = selectedText(); gFocusReplace = !gFindQuery.empty(); syncInCursor(gFocusReplace ? 10 : 1, gFocusReplace ? gReplaceText : gFindQuery, true); InvalidateRect(h, NULL, FALSE); return 0; }
+        if (ctrl && w == 'F') { gExpFocus = false; gSecFocus = 0; gFindOpen = true; gReplaceOpen = false; gFocusReplace = false; gGotoOpen = false; if (hasSel()) { std::wstring s = selectedText(); if (s.find_first_of(L"\r\n") == std::wstring::npos) gFindQuery = s; } syncInCursor(1, gFindQuery, true); InvalidateRect(h, NULL, FALSE); return 0; }
+        if (ctrl && w == 'H') { gExpFocus = false; gSecFocus = 0; gFindOpen = true; gReplaceOpen = true; gGotoOpen = false; if (hasSel()) { std::wstring s = selectedText(); if (s.find_first_of(L"\r\n") == std::wstring::npos) gFindQuery = s; } gFocusReplace = !gFindQuery.empty(); syncInCursor(gFocusReplace ? 10 : 1, gFocusReplace ? gReplaceText : gFindQuery, true); InvalidateRect(h, NULL, FALSE); return 0; }
         if (ctrl && w == 'G') { gExpFocus = false; gSecFocus = 0; gGotoOpen = true; gFindOpen = false; gReplaceOpen = false; gGotoText.clear(); syncInCursor(2, gGotoText, true); InvalidateRect(h, NULL, FALSE); return 0; }
         if (ctrl && w == 'J') { gExpFocus = false; gSecOpen = !gSecOpen; if (gSecOpen) { if (gSecTab == 1) startTerminal(curTerm()); gSecFocus = gSecTab + 1; } else gSecFocus = 0; gVisValid = false; InvalidateRect(h, NULL, FALSE); return 0; }
         if (ctrl && w == 'O') { gExpFocus = false; if (shift) openFolderDialog(); else openFileDialog(); return 0; }
@@ -8893,7 +9181,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 if (sel.active) { cutOrCopyConsole(h, isTerm, false); InvalidateRect(h, NULL, FALSE); return 0; }
                 if (shift) return 0;
-                if (!isTerm) stopRun(); else writeStdinLine(true, L"");
+                if (!isTerm) stopRun(); else writeStdinBytes(true, "\x03");
                 return 0;
             }
             if (w == VK_BACK) { if (!inp.empty()) popCodePoint(inp); InvalidateRect(h, NULL, FALSE); return 0; }
@@ -8951,7 +9239,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             bool chg = false;
             int owner = (gReplaceOpen && gFocusReplace) ? 10 : 1;
             std::wstring &buf = (gReplaceOpen && gFocusReplace) ? gReplaceText : gFindQuery;
-            if (editInputKey(h, owner, buf, w, ctrl, chg)) InvalidateRect(h, NULL, FALSE);
+            if (editInputKey(h, owner, buf, w, ctrl, chg)) { if (chg && owner == 1) jumpFind(false); InvalidateRect(h, NULL, FALSE); }
             return 0;
         }
         if (gGotoOpen)
@@ -8961,7 +9249,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (editInputKey(h, 2, gGotoText, w, ctrl, chg)) { InvalidateRect(h, NULL, FALSE); return 0; }
             if (w == VK_RETURN)
             {
-                int target = std::max(1, (int)_wtoi(gGotoText.c_str())) - 1;
+                long long raw = _wcstoi64(gGotoText.c_str(), NULL, 10);
+                int target = (int)std::clamp(raw, 1LL, (long long)ed.lines.size()) - 1;
                 ed.cur = ed.anc = {target, 0};
                 clampPos(ed.cur); ed.anc = ed.cur;
                 gGotoOpen = false;
@@ -9087,7 +9376,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0;
             }
         }
-        if (ed.isBinary) return 0;
+        if (ed.isBinary || (ed.flcType != 0 && !gFlcSource)) return 0;
         if (w == VK_F3) { jumpFind(shift); InvalidateRect(h, NULL, FALSE); return 0; }
         if (w == VK_LEFT) { if (ed.cur.col > 0) ed.cur.col = prevCodePoint(ed.lines[ed.cur.row], ed.cur.col); else if (ed.cur.row > 0) { ed.cur.row--; ed.cur.col = (int)ed.lines[ed.cur.row].size(); } if (!shift) ed.anc = ed.cur; ed.acOpen = false; }
         else if (w == VK_RIGHT) { if (ed.cur.col < (int)ed.lines[ed.cur.row].size()) ed.cur.col = nextCodePoint(ed.lines[ed.cur.row], ed.cur.col); else if (ed.cur.row + 1 < (int)ed.lines.size()) { ed.cur.row++; ed.cur.col = 0; } if (!shift) ed.anc = ed.cur; ed.acOpen = false; }
@@ -9114,12 +9403,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             if (ed.isBinary) return 0;
             pushUndo();
-            std::wstring &ln = ed.lines[ed.cur.row];
+            bool hadS = hasSel();
+            Pos sA, sB; selRange(sA, sB);
+            const std::wstring &indLn = ed.lines[hadS ? sA.row : ed.cur.row];
             std::wstring ind;
-            for (wchar_t c : ln) { if (c == L' ' || c == L'\t') ind.push_back(c); else break; }
+            for (wchar_t c : indLn) { if (c == L' ' || c == L'\t') ind.push_back(c); else break; }
             std::wstring step(gSet.tabSize, L' ');
             // Smart Enter between { and } splits cleanly into 3 lines!
-            if (ed.cur.col > 0 && ln[ed.cur.col - 1] == L'{' && ed.cur.col < (int)ln.size() && ln[ed.cur.col] == L'}')
+            if (!hadS && ed.cur.col > 0 && indLn[ed.cur.col - 1] == L'{' && ed.cur.col < (int)indLn.size() && indLn[ed.cur.col] == L'}')
             {
                 insertText(L"\n" + ind + step + L"\n" + ind);
                 ed.cur.row--;
@@ -9128,18 +9419,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             else
             {
-                if (ed.cur.col > 0 && ln[ed.cur.col - 1] == L'{') ind += step;
+                if (!hadS && ed.cur.col > 0 && indLn[ed.cur.col - 1] == L'{') ind += step;
                 insertText(L"\n" + ind);
             }
         }
         else if (w == VK_TAB)
         {
-            pushUndo();
             std::wstring step(gSet.tabSize, L' ');
             Pos a, b; selRange(a, b);
             if (hasSel() && (a.row != b.row || shift))
             {
                 int r0 = a.row, r1 = (b.row > a.row && b.col == 0) ? (b.row - 1) : b.row;
+                bool changed = false;
                 for (int r = r0; r <= r1; r++)
                 {
                     if (shift)
@@ -9147,13 +9438,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                         int rem = 0;
                         while (rem < gSet.tabSize && rem < (int)ed.lines[r].size() && ed.lines[r][rem] == L' ') rem++;
                         if (rem == 0 && !ed.lines[r].empty() && ed.lines[r][0] == L'\t') rem = 1;
-                        if (rem > 0) ed.lines[r].erase(0, rem);
+                        if (rem > 0) { if (!changed) { pushUndo(); changed = true; } ed.lines[r].erase(0, rem); }
                     }
-                    else ed.lines[r].insert(0, step);
+                    else { if (!changed) { pushUndo(); changed = true; } ed.lines[r].insert(0, step); }
                 }
-                ed.anc = {r0, 0};
-                ed.cur = {r1, (int)ed.lines[r1].size()};
-                ed.dirty = true;
+                if (changed) { ed.anc = {r0, 0}; ed.cur = {r1, (int)ed.lines[r1].size()}; ed.dirty = true; }
             }
             else if (shift)
             {
@@ -9161,9 +9450,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 int rem = 0;
                 while (rem < gSet.tabSize && rem < (int)ln.size() && ln[rem] == L' ') rem++;
                 if (rem == 0 && !ln.empty() && ln[0] == L'\t') rem = 1;
-                if (rem > 0) { ln.erase(0, rem); ed.cur.col = std::max(0, ed.cur.col - rem); ed.anc = ed.cur; ed.dirty = true; }
+                if (rem > 0) { pushUndo(); ln.erase(0, rem); ed.cur.col = std::max(0, ed.cur.col - rem); ed.anc = ed.cur; ed.dirty = true; }
             }
-            else insertText(step);
+            else { pushUndo(); insertText(step); }
         }
         else if (w == VK_BACK)
         {
@@ -9233,6 +9522,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (gFontUI) DeleteObject(gFontUI);
         gPreviewImg.reset();
         if (gFontTiny) DeleteObject(gFontTiny);
+        if (gPipeCSInit) { DeleteCriticalSection(&gPipeCS); gPipeCSInit = false; }
+        if (gRecCSInit) { DeleteCriticalSection(&gRecCS); gRecCSInit = false; }
         PostQuitMessage(0);
         return 0;
     }
