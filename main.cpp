@@ -523,6 +523,7 @@ static std::vector<std::pair<RECT, int>> gThemeSubHits; // actual theme index
 static inline const KeymapDef &KM() { return KEYMAPS[std::clamp(gSet.keymap, 0, kNumKeymaps - 1)]; }
 struct SlideBox { float x = 0, y = 0, w = 0, h = 0, r = 0, a = 0; bool init = false; };
 static SlideBox gTopLSlide, gTopRSlide, gExpSlide;
+static bool gMouseTrack = false;
 // Instant built-in Open / Save / Open Folder modal (all in-app)
 struct PickEntry { std::wstring name, path; bool dir = false; };
 static bool gPickOpen = false, gPickFolder = false, gPickPathEdit = false, gPickSave = false, gPickFileEdit = false;
@@ -6238,8 +6239,9 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 int cx = (gExpBtns[b].left + gExpBtns[b].right) / 2;
                 int cy = (gExpBtns[b].top + gExpBtns[b].bottom) / 2;
                 int lw = std::max(1, (int)lroundf(dpxf(1.0f)));
-                HPEN hp = CreatePen(PS_SOLID, lw, ic);
-                HGDIOBJ oPen = SelectObject(dc, hp);
+                HPEN hp = (lw > 1) ? CreatePen(PS_SOLID, lw, ic) : NULL;
+                if (!hp) SetDCPenColor(dc, ic);
+                HGDIOBJ oPen = SelectObject(dc, hp ? (HGDIOBJ)hp : GetStockObject(DC_PEN));
                 if (b == 0) // New File: crisp pixel-snapped document + badge plus
                 {
                     int l = cx - dpx(6), r = cx + dpx(4), tp = cy - dpx(7), bt = cy + dpx(6), f = dpx(4);
@@ -6275,7 +6277,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                     MoveToEx(dc, hx0, hy0, NULL); LineTo(dc, hx1 + 1, hy1 + 1);
                 }
                 SelectObject(dc, oPen);
-                DeleteObject(hp);
+                if (hp) DeleteObject(hp);
             }
             if (hi) applyInkHalo(gExpBtns[b], bgCol, dpx(11), 1.15f);
         }
@@ -6331,17 +6333,23 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         int expOffY = (int)lround((gExpScrollAnim - expBase) * rowH);
         int expL = gExpRect.left + (gSet.expSide == 1 ? 1 : 0);
         int expR = gExpRect.right - (gSet.expSide == 0 ? 1 : 0);
-        bool multiSel = (gExpSelSet.size() > 1);
+        bool noExplicitSel = gExpSelSet.empty();
+        bool expLight = isLightTheme();
+        int expBarW = std::max(2, dpx(2));
         float ghostPulse = creatingInDir ? (0.5f + 0.5f * cosf((float)fmod(nowSec(), 1.35) / 1.35f * 6.2831853f)) : 1.0f;
         auto mixRgb = [](COLORREF a, COLORREF b, float f) {
             return RGB((int)(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * f),
                        (int)(GetGValue(a) + (GetGValue(b) - GetGValue(a)) * f),
                        (int)(GetBValue(a) + (GetBValue(b) - GetBValue(a)) * f));
         };
+        COLORREF expCurDimBg = mixRgb(t.bgWindow, t.selBg, 0.28f);
+        COLORREF expHovRgb = mixRgb(t.bgWindow, expLight ? RGB(0, 0, 0) : RGB(255, 255, 255), expLight ? 0.055f : 0.07f);
+        COLORREF expFocusBar = gExpFocus ? t.accent : mixRgb(t.bgWindow, t.accent, 0.45f);
+        COLORREF expDimBar = mixRgb(t.bgWindow, t.accent, 0.45f);
         if (!gRowClipRgn) gRowClipRgn = CreateRectRgn(0, 0, 1, 1);
         SetRectRgn(gRowClipRgn, expL, y0, expR, gExpRect.bottom);
         SelectClipRgn(dc, gRowClipRgn);
-        // Selected/active/ghost row fills first
+        // Selected/active/ghost row fills: full-width anchored strip + crisp left edge accent bar
         for (int i = 0; i < vis + 2; i++)
         {
             int di = expBase + i;
@@ -6354,27 +6362,36 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 COLORREF gBg = mixRgb(t.bgWindow, t.lineHl, ghostPulse);
                 fillRectFast(dc, {expL, ry, expR, ry + rowH}, gBg);
                 COLORREF gBar = mixRgb(t.bgWindow, t.accent, ghostPulse);
-                fillRectFast(dc, {expL, ry, expL + dpx(2), ry + rowH}, gBar);
+                fillRectFast(dc, {expL, ry, expL + expBarW, ry + rowH}, gBar);
                 continue;
             }
             bool isCur = !en.dir && !ed.path.empty() && _wcsicmp(en.path.c_str(), ed.path.c_str()) == 0;
             bool isSel = isExpSelected(en.path);
+            bool isSelBar = isSel || (noExplicitSel && isCur);
             bool isCreateDst = creatingInDir && en.dir && _wcsicmp(en.path.c_str(), gExpPromptParent.c_str()) == 0;
-            if (isSel || isCur || isCreateDst)
-                fillRectFast(dc, {expL, ry, expR, ry + rowH}, (isSel || (!multiSel && isCur)) ? t.selBg : t.lineHl);
-        }
-        // Single smooth sliding hover box behind Explorer icons & filenames
-        if (gExpSlide.a > 0.01f && gExpSlide.w > 1.0f && !creatingInDir)
-        {
-            Graphics sg(dc); sg.SetSmoothingMode(SmoothingModeAntiAlias);
-            sg.SetClip(Rect(gExpRect.left, y0, gExpRect.right - gExpRect.left, std::max(0, (int)(gExpRect.bottom - y0))));
-            BYTE al = (BYTE)std::min(255, (int)lroundf(gExpSlide.a * 255.0f));
-            SolidBrush sb(Color(al, GetRValue(t.lineHl), GetGValue(t.lineHl), GetBValue(t.lineHl)));
-            sg.FillRectangle(&sb, gExpSlide.x, gExpSlide.y, gExpSlide.w, gExpSlide.h);
+            if (isSelBar)
+            {
+                fillRectFast(dc, {expL, ry, expR, ry + rowH}, t.selBg);
+                fillRectFast(dc, {expL, ry, expL + expBarW, ry + rowH}, isSel ? expFocusBar : expDimBar);
+            }
+            else if (isCur)
+                fillRectFast(dc, {expL, ry, expR, ry + rowH}, expCurDimBg);
+            else if (isCreateDst)
+                fillRectFast(dc, {expL, ry, expR, ry + rowH}, t.lineHl);
         }
         {
             Graphics expG(dc); expG.SetSmoothingMode(SmoothingModeAntiAlias);
             expG.SetClip(Rect(expL, y0, std::max(0, expR - expL), std::max(0, (int)(gExpRect.bottom - y0))));
+            // Single smooth inset rounded hover pill (translucent, borderless, clear of the left selection bar)
+            if (gExpSlide.a > 0.01f && gExpSlide.w > 1.0f && !creatingInDir)
+            {
+                BYTE maxA = expLight ? 14 : 18;
+                BYTE al = (BYTE)std::min(255, (int)lroundf(gExpSlide.a * (float)maxA));
+                SolidBrush sb(expLight ? Color(al, 0, 0, 0) : Color(al, 255, 255, 255));
+                GraphicsPath hp;
+                addRoundRectPath(hp, gExpSlide.x, gExpSlide.y, gExpSlide.w, gExpSlide.h, gExpSlide.r);
+                expG.FillPath(&sb, &hp);
+            }
             SetDCPenColor(dc, t.muted);
             for (int i = 0; i < vis + 2; i++)
             {
@@ -6400,8 +6417,8 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 int idx = dr.flatIdx;
                 bool isCur = !en.dir && !ed.path.empty() && _wcsicmp(en.path.c_str(), ed.path.c_str()) == 0;
                 bool isSel = isExpSelected(en.path);
-                bool brightRow = isSel || (!multiSel && isCur);
-                COLORREF rowBg = brightRow ? t.selBg : ((isCur || idx == gExpHover) ? t.lineHl : t.bgWindow);
+                bool brightRow = isSel || (noExplicitSel && isCur);
+                COLORREF rowBg = brightRow ? t.selBg : (isCur ? expCurDimBg : (idx == gExpHover ? expHovRgb : t.bgWindow));
                 if (en.dir)
                 {
                     HGDIOBJ ocp = SelectObject(dc, GetStockObject(DC_PEN));
@@ -8044,7 +8061,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         else stepSlide(gTopRSlide, false, 0, 0, 0, 0, 0);
 
-        if (gExpOpen && !gExpRoot.empty() && gExpHover >= 0)
+        bool expCreating = (gExpPromptMode == 1 || gExpPromptMode == 2) && !gExpPromptParent.empty();
+        if (gExpOpen && !gExpRoot.empty() && gExpHover >= 0 && !expCreating)
         {
             int y0 = expListTop();
             int rowH = dpx(24);
@@ -8052,13 +8070,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             double rel = (double)gExpHover - gExpScrollAnim;
             if (rel > -1.0 && rel < vis + 1.0)
             {
-                float lx = (float)(gExpRect.left + (gSet.expSide == 1 ? 1 : 0));
-                float rx = (float)(gExpRect.right - (gSet.expSide == 0 ? 1 : 0));
-                stepSlide(gExpSlide, true, lx, (float)(y0 + rel * rowH), rx - lx, (float)rowH, 0.0f);
+                float lx = (float)(gExpRect.left + (gSet.expSide == 1 ? 1 : 0) + dpx(4));
+                float rx = (float)(gExpRect.right - (gSet.expSide == 0 ? 1 : 0) - dpx(4));
+                stepSlide(gExpSlide, true, lx, (float)(y0 + rel * rowH + dpx(1)), std::max(0.0f, rx - lx), (float)std::max(1, rowH - dpx(2)), (float)dpx(5));
             }
-            else stepSlide(gExpSlide, false, 0, 0, 0, 0, 0);
+            else stepSlide(gExpSlide, false, 0, 0, 0, 0, (float)dpx(5));
         }
-        else stepSlide(gExpSlide, false, 0, 0, 0, 0, 0);
+        else stepSlide(gExpSlide, false, 0, 0, 0, 0, (float)dpx(5));
 
         // Pulsing ghost preview row inside Explorer while naming a new file/folder (~25 Hz)
         static double sLastGhostPaint = 0.0;
@@ -8271,7 +8289,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             gCtxExpIdx = -1;
             if (gExpPromptMode != 4 && my >= y0)
             {
-                int idx = gExpScroll + (my - y0) / dpx(24);
+                int idx = (int)floor(gExpScrollAnim + (double)(my - y0) / dpx(24));
                 if (idx >= 0 && idx < (int)gExpFlat.size())
                 {
                     gCtxExpIdx = idx;
@@ -8715,7 +8733,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 const auto &list = expActiveList();
                 if (my >= y0)
                 {
-                    int idx = gExpScroll + (my - y0) / rowH;
+                    int idx = (int)floor(gExpScrollAnim + (double)(my - y0) / rowH);
                     if (idx >= 0 && idx < (int)list.size())
                     {
                         bool ctrlM = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -8886,6 +8904,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     case WM_MOUSEMOVE:
     {
+        if (!gMouseTrack)
+        {
+            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, h, 0};
+            if (TrackMouseEvent(&tme)) gMouseTrack = true;
+        }
         int mx = GET_X_LPARAM(l), my = GET_Y_LPARAM(l);
         if (gSetSliderDrag == 31)
         {
@@ -9098,7 +9121,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (nbh < 0 && nsb == 0 && my >= y0)
             {
                 const auto &list = expActiveList();
-                int idx = gExpScroll + (my - y0) / dpx(24);
+                int idx = (int)floor(gExpScrollAnim + (double)(my - y0) / dpx(24));
                 if (idx >= 0 && idx < (int)list.size()) neh = idx;
             }
         }
@@ -9110,6 +9133,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         return 0;
     }
+    case WM_MOUSELEAVE:
+        gMouseTrack = false;
+        if (gTopHover != -1 || gSetHover != -1 || gMenuHover != -1 || gExpHover != -1 || gExpBtnHover != -1 || gCtxHover != -1 || gSbHover != 0 || gSecHover != -1 || gPickHover != -1 || gPickBtnHover != -1)
+        {
+            gTopHover = gSetHover = gMenuHover = gExpHover = gExpBtnHover = gCtxHover = gSecHover = gPickHover = gPickBtnHover = -1;
+            gSbHover = 0;
+            InvalidateRect(h, NULL, FALSE);
+        }
+        return 0;
     case WM_LBUTTONUP:
         if (gSetSliderDrag) { gSetSliderDrag = 0; saveSettings(); ReleaseCapture(); InvalidateRect(h, NULL, FALSE); return 0; }
         if (gFlcPanning) { gFlcPanning = false; ReleaseCapture(); return 0; }
@@ -9182,8 +9214,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             const auto &list = expActiveList();
             int y0 = expListTop();
-            int vis = std::max(1, (int)((gExpRect.bottom - y0) / dpx(24)));
+            int rowH = dpx(24);
+            int vis = std::max(1, (int)((gExpRect.bottom - y0) / rowH));
             stepWheel(gExpWheelAcc, gExpScroll, std::max(0, (int)list.size() - vis));
+            if (pt.y >= y0)
+            {
+                int idx = (int)floor(gExpScrollAnim + (double)(pt.y - y0) / rowH);
+                int nh = (idx >= 0 && idx < (int)list.size()) ? idx : -1;
+                if (nh != gExpHover) { gExpHover = nh; InvalidateRect(h, NULL, FALSE); }
+            }
             return 0;
         }
         if (gSecOpen && PtInRect(&gSecRect, pt))

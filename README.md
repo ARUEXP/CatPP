@@ -1,4 +1,4 @@
-# CatPP `v2.4`
+# CatPP `v2.4.1`
 
 A fast, lightweight, single-canvas C++ code editor and runner for Windows. Built from scratch in C++17 using pure Win32 and GDI/GDI+ — zero Electron, zero RichEdit, zero child window chrome overhead.
 
@@ -13,7 +13,7 @@ A fast, lightweight, single-canvas C++ code editor and runner for Windows. Built
 
 Grab the latest portable release from [Releases](https://github.com/ARUEXP/CatPP/releases/latest):
 
-- **Portable:** Extract `CatPP-v2.4-portable.zip` and run `CatPP.exe`.
+- **Portable:** Extract `CatPP-v2.4.1-portable.zip` and run `CatPP.exe`.
 - **Install / Update:** Run `install.bat` from the extracted folder (requests admin) to copy only new/changed files (byte-exact `fc /b`) into `C:\Program Files\CatPP`, remove obsolete `ftlc.exe` if present, create Start Menu and taskbar-pin shortcuts, update RustyFiles `dock-pins.json` when seeded, and verify **MinGW-w64** & **CMake** (installing or repairing them via MSYS2 `pacman` / `winget` if missing, missing files, or corrupted). Falls back to User `PATH` when run without admin rights.
 
 ## Screenshots
@@ -51,7 +51,7 @@ Grab the latest portable release from [Releases](https://github.com/ARUEXP/CatPP
   - Built-in monochrome **Open File** (`Ctrl+O`) / **Open Folder** (`Ctrl+Shift+O`) / **Save File** (`Ctrl+Shift+S`) modal with customizable pinned quick-jump folders (defaults to `Home`, `Documents`, `Downloads`, `Desktop`, `C:\`; click **Pin** / **Unpin** or right-click a pill to unpin), clickable Explorer-style breadcrumb `Path` bar (pointer cursor on hover, immediate blinking caret on edit), and an in-app Save File name field with overwrite confirmation.
   - Remembers the last opened folder across launches (`lastFolder=`), and **File -> New Session** (`--new-session`) opens a clean blank window with no folder or file restored.
   - Single-click selects a file or subfolder (Save File fills the file name); double-click or **Open** opens a file / enters a folder, and **Open Folder** opens the current or selected directory; entering a folder leaves no row pre-selected (clicking empty list space clears the selection).
-  - Crisp pixel-snapped monochrome file-type icons — including dedicated icons for **CMake** (3-facet triangle: `CMakeLists.txt`, `*.cmake`, `CMakePresets.json`, `CMakeCache.txt`, `*.cmake.in`), **GLFW** (window + viewport cross), **GLAD** (diamond loader node), and **OpenGL / Shaders** (isometric 3D cube) — smooth sliding hover pills, drag-to-dock left/right, right-click context menus (editor & Explorer), drive-root (`C:\`) support, and crisp pixel-snapped header icons for **New File**, **New Folder**, and **Find Files** (search).
+  - Crisp pixel-snapped monochrome file-type icons — including dedicated icons for **CMake** (3-facet triangle: `CMakeLists.txt`, `*.cmake`, `CMakePresets.json`, `CMakeCache.txt`, `*.cmake.in`), **GLFW** (window + viewport cross), **GLAD** (diamond loader node), and **OpenGL / Shaders** (isometric 3D cube) — clearly separated **selected rows** (full-width bar + crisp `2px` left edge accent bar that dims when Explorer loses focus) vs **moving cursor hover pill** (borderless inset rounded translucent capsule that fades cleanly on `WM_MOUSELEAVE`), smooth-scroll-accurate hit-testing, drag-to-dock left/right, right-click context menus (editor & Explorer), drive-root (`C:\`) support, and crisp pixel-snapped header icons for **New File**, **New Folder**, and **Find Files** (search).
   - Clicking outside the **New File** / **New Folder** / **Rename** input cancels it. While typing or pasting in **New File** / **New Folder**, a calm flickering live preview row (`1.35s` pulse) appears directly inside the target folder (auto-expanded) showing the live name and file-type icon — nothing is created on disk until you press **Enter**.
   - Multi-selection in Explorer (`Ctrl+A`, `Ctrl+Click`, `Shift+Click`, and smart `Ctrl+Shift+Click` to add or remove ranges), plus bulk deletion for files and non-empty folders via `SHFileOperationW` (ancestor-deduped, respecting Windows `NoRecycleFiles`, fixed-drive checks, per-volume `BitBucket\Volume\{GUID}\NukeOnDelete`, and RustyFiles `delete_to_bin`; `Del` obeys the current setting, `Shift+Del` forces permanent delete). Rename handles case-only renames, remaps cached/MRU buffers, selection state, and file language, and shows an error modal on failure.
 - **Fast, Lean & Hardened:**
