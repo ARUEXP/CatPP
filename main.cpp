@@ -10,7 +10,6 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
-#include <imm.h>
 #include <gdiplus.h>
 #include <algorithm>
 #include <cmath>
@@ -316,7 +315,6 @@ struct AppModalState
 static AppModalState gModal;
 static RECT gModalRc{};
 static std::vector<std::pair<RECT, int>> gModalHits;
-static std::wstring gImeComp;
 
 static int modalType() { return (int)(gModal.buttons & 0xF); }
 static bool modalHasButton(int id)
@@ -1033,9 +1031,8 @@ static void drawNotchedInput(HDC dc, const RECT &box, const wchar_t *label,
     SetTextColor(dc, focused ? t.text : t.muted);
     TextOutW(dc, box.left + dpx(14), box.top - sz.cy / 2, label, lblLen);
     SetTextColor(dc, t.text);
-    std::wstring shown = (focused && !gImeComp.empty()) ? (val + gImeComp) : val;
     RECT tr{box.left + dpx(14), box.top + dpx(2), box.right - dpx(12), box.bottom};
-    DrawTextW(dc, shown.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX);
+    DrawTextW(dc, val.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX);
     if (focused)
     {
         RECT lr{box.left + dpx(13), box.top - sz.cy / 2, box.left + dpx(15) + sz.cx, box.top + sz.cy / 2};
@@ -1044,7 +1041,7 @@ static void drawNotchedInput(HDC dc, const RECT &box, const wchar_t *label,
         applyInkHalo(vr, bgFill, dpx(9), 0.95f);
         SelectObject(dc, gFontUI);
         SIZE tsz{};
-        GetTextExtentPoint32W(dc, shown.c_str(), (int)shown.size(), &tsz);
+        GetTextExtentPoint32W(dc, val.c_str(), (int)val.size(), &tsz);
         int textW = std::max(0, (int)(box.right - dpx(12) - (box.left + dpx(14))));
         float tx = (float)(box.left + dpx(14) + std::min((int)tsz.cx, textW));
         int boxH = (int)(box.bottom - box.top);
@@ -4080,22 +4077,6 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         }
     }
 
-    // Inline IME preedit at the editor caret
-    if (!gImeComp.empty() && gSecFocus == 0 && !anyTextInputActive() && !gPickOpen && !gSettingsOpen &&
-        !gShortcutsOpen && !gModal.active && !ed.isBinary && gCaretLeadX >= 0.0f)
-    {
-        SelectObject(dc, gFontCode);
-        SIZE isz{}; GetTextExtentPoint32W(dc, gImeComp.c_str(), (int)gImeComp.size(), &isz);
-        int ix = (int)lroundf(gCaretLeadX), iy = (int)lroundf(gCaretLeadY);
-        RECT ir{ix, iy - dpx(2), ix + std::max(dpx(12), (int)isz.cx + dpx(6)), iy + gCaretH + dpx(2)};
-        fillRectFast(dc, ir, t.bgPanel);
-        RECT ur{ir.left, ir.bottom - dpx(2), ir.right, ir.bottom};
-        fillRectFast(dc, ur, t.accent);
-        SetTextColor(dc, t.text);
-        RECT tr{ir.left + dpx(2), ir.top, ir.right, ir.bottom - dpx(1)};
-        DrawTextW(dc, gImeComp.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    }
-
     // Inline floating card with notched-label Find / Go-to-Line input (top-right)
     if (gFindOpen || gGotoOpen)
     {
@@ -4390,7 +4371,6 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 inpLine.clear();
                 if (!appendNew && pLn) inpLine += *pLn;
                 inpLine += inp;
-                if (focused && !gImeComp.empty()) inpLine += gImeComp;
                 addWrapped(inpLine, pLn && isMutedLine(*pLn));
                 inpRowLast = (int)rows.size() - 1;
             }
@@ -5105,34 +5085,6 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
 // ---------------------------------------------------------------------------
 // Hit test (mouse click -> {row, col})
 // ---------------------------------------------------------------------------
-static void positionImeWindow(HWND h)
-{
-    HIMC himc = ImmGetContext(h);
-    if (!himc) return;
-    LONG cx = 0, cy = 0, ch = std::max(1, gCaretH);
-    if (gInCaret.tx >= 0.0f && inputCaretVisible())
-    {
-        cx = (LONG)lroundf(gInCaret.tx);
-        cy = (LONG)lroundf(gInCaret.ty);
-        ch = std::max(1L, (LONG)lroundf(gInCaret.h));
-    }
-    else if (gCaretLeadX >= 0.0f)
-    {
-        cx = (LONG)lroundf(gCaretLeadX);
-        cy = (LONG)lroundf(gCaretLeadY);
-    }
-    COMPOSITIONFORM cf{};
-    cf.dwStyle = CFS_POINT;
-    cf.ptCurrentPos = {cx, cy + ch};
-    ImmSetCompositionWindow(himc, &cf);
-    CANDIDATEFORM cdf{};
-    cdf.dwIndex = 0;
-    cdf.dwStyle = CFS_EXCLUDE;
-    cdf.ptCurrentPos = {cx, cy + ch};
-    cdf.rcArea = {cx, cy, cx + 2, cy + ch};
-    ImmSetCandidateWindow(himc, &cdf);
-    ImmReleaseContext(h, himc);
-}
 static Pos hitTest(int x, int y)
 {
     RECT cr{}; GetClientRect(hMain, &cr);
@@ -6234,70 +6186,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             return TRUE;
         }
         break;
-    case WM_IME_SETCONTEXT:
-        // App draws preedit inline; hide the IME's duplicate floating composition window.
-        l &= ~ISC_SHOWUICOMPOSITIONWINDOW;
-        return DefWindowProcW(h, m, w, l);
-    case WM_IME_NOTIFY:
-        if (w == IMN_OPENCANDIDATE || w == IMN_CHANGECANDIDATE)
-            positionImeWindow(h);
-        return DefWindowProcW(h, m, w, l);
-    case WM_IME_STARTCOMPOSITION:
-        gImeComp.clear();
-        positionImeWindow(h);
-        InvalidateRect(h, NULL, FALSE);
-        return 0;
-    case WM_IME_COMPOSITION:
-    {
-        HIMC himc = ImmGetContext(h);
-        if (!himc) return 0;
-        bool changed = false;
-        if (l & GCS_RESULTSTR)
-        {
-            LONG bytes = ImmGetCompositionStringW(himc, GCS_RESULTSTR, NULL, 0);
-            if (bytes > 0)
-            {
-                std::wstring s((size_t)bytes / sizeof(wchar_t), L'\0');
-                LONG got = ImmGetCompositionStringW(himc, GCS_RESULTSTR, &s[0], bytes);
-                if (got > 0)
-                {
-                    s.resize((size_t)got / sizeof(wchar_t));
-                    while (!s.empty() && s.back() == L'\0') s.pop_back();
-                    for (size_t i = 0; i < s.size(); i++)
-                        if (s[i] != L'\0') SendMessageW(h, WM_CHAR, (WPARAM)s[i], 0);
-                }
-            }
-            gImeComp.clear();
-            changed = true;
-        }
-        if (l & GCS_COMPSTR)
-        {
-            LONG bytes = ImmGetCompositionStringW(himc, GCS_COMPSTR, NULL, 0);
-            std::wstring s;
-            if (bytes > 0)
-            {
-                s.resize((size_t)bytes / sizeof(wchar_t));
-                LONG got = ImmGetCompositionStringW(himc, GCS_COMPSTR, &s[0], bytes);
-                if (got > 0)
-                {
-                    s.resize((size_t)got / sizeof(wchar_t));
-                    while (!s.empty() && s.back() == L'\0') s.pop_back();
-                }
-                else s.clear();
-            }
-            gImeComp = s;
-            changed = true;
-        }
-        ImmReleaseContext(h, himc);
-        if (changed) { positionImeWindow(h); InvalidateRect(h, NULL, FALSE); }
-        return 0;
-    }
-    case WM_IME_ENDCOMPOSITION:
-        gImeComp.clear();
-        InvalidateRect(h, NULL, FALSE);
-        return 0;
-    case WM_IME_CHAR:
-        return SendMessageW(h, WM_CHAR, w, l);
     case WM_CHAR:
     {
         wchar_t ch = (wchar_t)w;
