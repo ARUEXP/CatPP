@@ -33,7 +33,7 @@
 using namespace Gdiplus;
 
 // ---------------------------------------------------------------------------
-// Themes (exact CatPP palettes: AMOLED, One Dark Pro, VS Code Dark Modern, Halo)
+// Themes (16 palettes grouped into 10 dropdown entries with variant submenus)
 // ---------------------------------------------------------------------------
 struct ThemeColors
 {
@@ -43,8 +43,13 @@ struct ThemeColors
     COLORREF selBg, lineHl, accent, runGreen, errRed;
 };
 
-static const ThemeColors THEMES[5] = {
-    { // 0: AMOLED (Void) - monochrome UI chrome, full syntax colors
+static constexpr int kNumThemes = 16;
+static constexpr int kThemeLight = 4;
+static constexpr int kThemeLatte = 10;
+static constexpr int kThemeSynthwave = 14;
+
+static const ThemeColors THEMES[kNumThemes] = {
+    { // 0: AMOLED (Void)
         L"AMOLED",
         RGB(0, 0, 0), RGB(0, 0, 0), RGB(0, 0, 0), RGB(42, 42, 42),
         RGB(255, 255, 255), RGB(98, 98, 98),
@@ -54,17 +59,17 @@ static const ThemeColors THEMES[5] = {
         RGB(48, 48, 52), RGB(16, 16, 18), RGB(240, 240, 240),
         RGB(235, 235, 235), RGB(220, 220, 220)
     },
-    { // 1: One Dark Pro - monochrome UI chrome, full syntax colors
+    { // 1: One Dark (Atom classic)
         L"One Dark",
-        RGB(30, 34, 40), RGB(40, 44, 52), RGB(33, 37, 43), RGB(58, 63, 75),
+        RGB(33, 37, 43), RGB(40, 44, 52), RGB(33, 37, 43), RGB(56, 61, 70),
         RGB(171, 178, 191), RGB(92, 99, 112),
         RGB(198, 120, 221), RGB(229, 192, 123), RGB(224, 108, 117),
         RGB(152, 195, 121), RGB(209, 154, 102), RGB(97, 175, 239),
         RGB(92, 99, 112), RGB(86, 182, 194),
-        RGB(62, 66, 74), RGB(44, 49, 60), RGB(224, 224, 228),
+        RGB(62, 68, 81), RGB(44, 49, 58), RGB(224, 224, 228),
         RGB(224, 224, 228), RGB(200, 200, 204)
     },
-    { // 2: VS Code Dark Modern (default) - monochrome UI chrome, full syntax colors
+    { // 2: VS Code Dark Modern (default)
         L"Dark Modern",
         RGB(24, 24, 24), RGB(31, 31, 31), RGB(24, 24, 24), RGB(43, 43, 43),
         RGB(204, 204, 204), RGB(133, 133, 133),
@@ -74,7 +79,7 @@ static const ThemeColors THEMES[5] = {
         RGB(58, 58, 62), RGB(38, 38, 38), RGB(230, 230, 230),
         RGB(230, 230, 230), RGB(204, 204, 204)
     },
-    { // 3: Halo - matched to the CRT halation reference images (coral, amber, emerald, cyan, sepia comments)
+    { // 3: Halo
         L"Halo",
         RGB(6, 7, 8), RGB(8, 9, 10), RGB(12, 13, 15), RGB(36, 38, 42),
         RGB(238, 224, 198), RGB(108, 100, 88),
@@ -84,7 +89,7 @@ static const ThemeColors THEMES[5] = {
         RGB(48, 50, 56), RGB(18, 19, 22), RGB(240, 234, 224),
         RGB(235, 230, 222), RGB(210, 205, 198)
     },
-    { // 4: VS Code Light Modern - monochrome UI chrome, full syntax colors
+    { // 4: VS Code Light Modern
         L"Light",
         RGB(248, 248, 248), RGB(255, 255, 255), RGB(243, 243, 243), RGB(229, 229, 229),
         RGB(59, 59, 59), RGB(110, 118, 129),
@@ -93,18 +98,242 @@ static const ThemeColors THEMES[5] = {
         RGB(0, 128, 0), RGB(59, 59, 59),
         RGB(214, 218, 224), RGB(236, 236, 240), RGB(36, 36, 40),
         RGB(36, 36, 40), RGB(90, 90, 96)
+    },
+    { // 5: One Dark Pro (deeper charcoal, higher-contrast vivid accents)
+        L"One Dark Pro",
+        RGB(28, 31, 36), RGB(35, 39, 46), RGB(30, 34, 40), RGB(52, 57, 68),
+        RGB(187, 194, 207), RGB(99, 109, 131),
+        RGB(213, 127, 238), RGB(236, 198, 126), RGB(239, 89, 111),
+        RGB(137, 202, 120), RGB(209, 154, 102), RGB(82, 173, 245),
+        RGB(92, 99, 112), RGB(43, 186, 197),
+        RGB(59, 66, 82), RGB(42, 47, 56), RGB(232, 234, 238),
+        RGB(232, 234, 238), RGB(206, 206, 210)
+    },
+    { // 6: Monokai (classic)
+        L"Monokai",
+        RGB(30, 31, 28), RGB(39, 40, 34), RGB(30, 31, 28), RGB(58, 58, 50),
+        RGB(248, 248, 242), RGB(117, 113, 94),
+        RGB(249, 38, 114), RGB(102, 217, 239), RGB(249, 38, 114),
+        RGB(230, 219, 116), RGB(174, 129, 255), RGB(166, 226, 46),
+        RGB(117, 113, 94), RGB(253, 151, 31),
+        RGB(73, 72, 62), RGB(52, 53, 45), RGB(242, 242, 236),
+        RGB(242, 242, 236), RGB(220, 220, 214)
+    },
+    { // 7: Monokai Pro
+        L"Monokai Pro",
+        RGB(34, 31, 34), RGB(45, 42, 46), RGB(34, 31, 34), RGB(64, 62, 65),
+        RGB(252, 252, 250), RGB(114, 112, 114),
+        RGB(255, 97, 136), RGB(120, 220, 232), RGB(255, 97, 136),
+        RGB(255, 216, 102), RGB(171, 157, 242), RGB(169, 220, 118),
+        RGB(114, 112, 114), RGB(252, 152, 103),
+        RGB(74, 71, 76), RGB(56, 53, 57), RGB(252, 252, 250),
+        RGB(252, 252, 250), RGB(224, 224, 224)
+    },
+    { // 8: Monokai AMOLED
+        L"Monokai AMOLED",
+        RGB(0, 0, 0), RGB(0, 0, 0), RGB(8, 8, 8), RGB(38, 38, 38),
+        RGB(248, 248, 242), RGB(117, 113, 94),
+        RGB(249, 38, 114), RGB(102, 217, 239), RGB(255, 97, 136),
+        RGB(230, 219, 116), RGB(174, 129, 255), RGB(166, 226, 46),
+        RGB(117, 113, 94), RGB(253, 151, 31),
+        RGB(48, 47, 42), RGB(18, 18, 16), RGB(248, 248, 242),
+        RGB(248, 248, 242), RGB(220, 220, 214)
+    },
+    { // 9: Sublime (dark chrome everywhere, light classic code editor)
+        L"Sublime",
+        RGB(28, 28, 30), RGB(248, 248, 242), RGB(36, 36, 38), RGB(54, 54, 58),
+        RGB(224, 224, 226), RGB(136, 136, 142),
+        RGB(215, 23, 99), RGB(0, 128, 155), RGB(130, 50, 190),
+        RGB(165, 92, 0), RGB(108, 60, 200), RGB(62, 130, 0),
+        RGB(132, 130, 118), RGB(39, 40, 34),
+        RGB(56, 56, 62), RGB(40, 40, 44), RGB(238, 238, 240),
+        RGB(238, 238, 240), RGB(210, 210, 214)
+    },
+    { // 10: Catppuccin Latte (light)
+        L"Latte",
+        RGB(230, 233, 239), RGB(239, 241, 245), RGB(220, 224, 232), RGB(204, 208, 218),
+        RGB(76, 79, 105), RGB(124, 127, 147),
+        RGB(136, 57, 239), RGB(223, 142, 29), RGB(210, 15, 57),
+        RGB(64, 160, 43), RGB(254, 100, 11), RGB(30, 102, 245),
+        RGB(140, 143, 161), RGB(23, 146, 153),
+        RGB(204, 208, 218), RGB(228, 231, 237), RGB(76, 79, 105),
+        RGB(64, 160, 43), RGB(210, 15, 57)
+    },
+    { // 11: Catppuccin Frapp\u00E9
+        L"Frapp\u00E9",
+        RGB(41, 44, 60), RGB(48, 52, 70), RGB(35, 38, 52), RGB(65, 69, 89),
+        RGB(198, 208, 245), RGB(131, 139, 167),
+        RGB(202, 158, 230), RGB(229, 200, 144), RGB(231, 130, 132),
+        RGB(166, 209, 137), RGB(239, 159, 118), RGB(140, 170, 238),
+        RGB(115, 121, 148), RGB(129, 200, 190),
+        RGB(81, 87, 109), RGB(57, 62, 82), RGB(198, 208, 245),
+        RGB(166, 209, 137), RGB(231, 130, 132)
+    },
+    { // 12: Catppuccin Macchiato
+        L"Macchiato",
+        RGB(30, 32, 48), RGB(36, 39, 58), RGB(24, 25, 38), RGB(54, 58, 79),
+        RGB(202, 211, 245), RGB(128, 135, 162),
+        RGB(198, 160, 246), RGB(238, 212, 159), RGB(237, 135, 150),
+        RGB(166, 218, 149), RGB(245, 169, 127), RGB(138, 173, 244),
+        RGB(110, 115, 141), RGB(139, 213, 202),
+        RGB(73, 77, 100), RGB(44, 48, 70), RGB(202, 211, 245),
+        RGB(166, 218, 149), RGB(237, 135, 150)
+    },
+    { // 13: Catppuccin Mocha
+        L"Mocha",
+        RGB(24, 24, 37), RGB(30, 30, 46), RGB(17, 17, 27), RGB(49, 50, 68),
+        RGB(205, 214, 244), RGB(127, 132, 156),
+        RGB(203, 166, 247), RGB(249, 226, 175), RGB(243, 139, 168),
+        RGB(166, 227, 161), RGB(250, 179, 135), RGB(137, 180, 250),
+        RGB(108, 112, 134), RGB(148, 226, 213),
+        RGB(69, 71, 90), RGB(38, 38, 56), RGB(205, 214, 244),
+        RGB(166, 227, 161), RGB(243, 139, 168)
+    },
+    { // 14: SynthWave'84 (built-in neon glow; Halo Glow toggle shows Built-in)
+        L"SynthWave'84",
+        RGB(36, 27, 47), RGB(38, 35, 53), RGB(28, 21, 38), RGB(52, 41, 79),
+        RGB(255, 255, 255), RGB(132, 139, 189),
+        RGB(255, 126, 219), RGB(254, 222, 93), RGB(254, 68, 80),
+        RGB(114, 241, 184), RGB(255, 139, 57), RGB(54, 249, 246),
+        RGB(132, 139, 189), RGB(54, 249, 246),
+        RGB(68, 52, 102), RGB(52, 41, 79), RGB(255, 126, 219),
+        RGB(114, 241, 184), RGB(254, 68, 80)
+    },
+    { // 15: Dracula
+        L"Dracula",
+        RGB(33, 34, 44), RGB(40, 42, 54), RGB(25, 26, 33), RGB(68, 71, 90),
+        RGB(248, 248, 242), RGB(98, 114, 164),
+        RGB(255, 121, 198), RGB(139, 233, 253), RGB(189, 147, 249),
+        RGB(241, 250, 140), RGB(189, 147, 249), RGB(80, 250, 123),
+        RGB(98, 114, 164), RGB(255, 184, 108),
+        RGB(68, 71, 90), RGB(50, 52, 66), RGB(248, 248, 242),
+        RGB(80, 250, 123), RGB(255, 85, 85)
     }
 };
 
+struct ThemeGroup { const wchar_t *label; int count; int ids[4]; };
+static const ThemeGroup THEME_GROUPS[] = {
+    {L"AMOLED",       1, {0, 0, 0, 0}},
+    {L"One Dark",     2, {1, 5, 0, 0}},
+    {L"Dark Modern",  1, {2, 0, 0, 0}},
+    {L"Halo",         1, {3, 0, 0, 0}},
+    {L"Light",        1, {4, 0, 0, 0}},
+    {L"Monokai",      3, {6, 7, 8, 0}},
+    {L"Sublime",      1, {9, 0, 0, 0}},
+    {L"Catppuccin",   4, {10, 11, 12, 13}},
+    {L"SynthWave'84", 1, {14, 0, 0, 0}},
+    {L"Dracula",      1, {15, 0, 0, 0}}
+};
+static constexpr int kNumThemeGroups = (int)(sizeof(THEME_GROUPS) / sizeof(THEME_GROUPS[0]));
+
+static int themeGroupOf(int idx)
+{
+    for (int g = 0; g < kNumThemeGroups; g++)
+        for (int k = 0; k < THEME_GROUPS[g].count; k++)
+            if (THEME_GROUPS[g].ids[k] == idx) return g;
+    return 2;
+}
+static std::wstring themeDisplayLabel(int idx)
+{
+    int g = themeGroupOf(idx);
+    if (THEME_GROUPS[g].count == 1) return THEMES[idx].name;
+    if (g == 7) return std::wstring(L"Catppuccin ") + THEMES[idx].name;
+    return THEMES[idx].name;
+}
+
 static int gThemeIdx = 2;
 static const ThemeColors &TH() { return THEMES[gThemeIdx]; }
-static inline bool isLightTheme() { return gThemeIdx == 4; }
+static inline bool colorIsLight(COLORREF c) { return (GetRValue(c) * 299 + GetGValue(c) * 587 + GetBValue(c) * 114) >= 140000; }
+static inline bool isLightTheme() { return colorIsLight(TH().bgWindow); }
+static inline bool isLightEditor() { return colorIsLight(TH().bgEditor); }
+static inline bool isSynthwaveTheme() { return gThemeIdx == kThemeSynthwave; }
+static inline bool isMixedLightEd() { return !isLightTheme() && isLightEditor(); }
+static inline COLORREF edTextCol()   { return isMixedLightEd() ? RGB(39, 40, 34)    : TH().text; }
+static inline COLORREF edMutedCol()  { return isMixedLightEd() ? RGB(130, 128, 118) : TH().muted; }
+static inline COLORREF edLineHlCol() { return isMixedLightEd() ? RGB(238, 238, 230) : TH().lineHl; }
+static inline COLORREF edSelBgCol()  { return isMixedLightEd() ? RGB(214, 218, 224) : TH().selBg; }
+static inline COLORREF edBorderCol() { return isMixedLightEd() ? RGB(218, 216, 206) : TH().border; }
+static inline COLORREF edAccentCol() { return isMixedLightEd() ? RGB(39, 40, 34)    : TH().accent; }
 static inline COLORREF selTextCol() { return isLightTheme() ? RGB(20, 20, 24) : RGB(255, 255, 255); }
 static inline COLORREF selMutedCol() { return isLightTheme() ? RGB(82, 82, 90) : RGB(225, 225, 225); }
 static inline COLORREF accentHoverCol() { return isLightTheme() ? RGB(14, 14, 18) : RGB(255, 255, 255); }
-static inline Color sbThumbColor(bool hot)
+static inline Color sbThumbColor(bool hot, bool lightSurface = false)
 {
-    return isLightTheme() ? Color(hot ? 140 : 68, 0, 0, 0) : Color(hot ? 145 : 64, 255, 255, 255);
+    bool lt = lightSurface || isLightTheme();
+    return lt ? Color(hot ? 140 : 68, 0, 0, 0) : Color(hot ? 145 : 64, 255, 255, 255);
+}
+
+// ---------------------------------------------------------------------------
+// Keymaps (default: CatPP; switchable live from Settings -> Keymap dropdown)
+// ---------------------------------------------------------------------------
+struct KeyCombo { int vk; bool ctrl, shift, alt; const wchar_t *label; };
+struct KeymapDef
+{
+    const wchar_t *name;
+    KeyCombo run, explorer, panel, quickOpen, dupLine, delLine, moveUp, moveDn, comment, gotoLine, settings, find, replace;
+};
+static constexpr int KM_CATPP = 0, KM_VSCODE = 1, KM_NEOVIM = 2, KM_JETBRAINS = 3, KM_CODEBLOCKS = 4, KM_SUBLIME = 5, KM_ATOM = 6, KM_BRACKETS = 7, kNumKeymaps = 8;
+static const KeymapDef KEYMAPS[kNumKeymaps] = {
+    { // 0: CatPP (default)
+        L"CatPP",
+        {'R', true, false, false, L"Ctrl+R"}, {'E', true, false, false, L"Ctrl+E"}, {'J', true, false, false, L"Ctrl+J"},
+        {'P', true, false, false, L"Ctrl+P"}, {'D', true, false, false, L"Ctrl+D"}, {'K', true, true, false, L"Ctrl+Shift+K"},
+        {VK_UP, false, false, true, L"Alt+Up"}, {VK_DOWN, false, false, true, L"Alt+Down"}, {VK_OEM_2, true, false, false, L"Ctrl+/"},
+        {'G', true, false, false, L"Ctrl+G"}, {VK_OEM_COMMA, true, false, false, L"Ctrl+,"}, {'F', true, false, false, L"Ctrl+F"}, {'H', true, false, false, L"Ctrl+H"}
+    },
+    { // 1: VSCode
+        L"VSCode",
+        {VK_F5, false, false, false, L"F5"}, {'B', true, false, false, L"Ctrl+B"}, {'J', true, false, false, L"Ctrl+J"},
+        {'P', true, false, false, L"Ctrl+P"}, {VK_DOWN, false, true, true, L"Alt+Shift+Dn"}, {'K', true, true, false, L"Ctrl+Shift+K"},
+        {VK_UP, false, false, true, L"Alt+Up"}, {VK_DOWN, false, false, true, L"Alt+Down"}, {VK_OEM_2, true, false, false, L"Ctrl+/"},
+        {'G', true, false, false, L"Ctrl+G"}, {VK_OEM_COMMA, true, false, false, L"Ctrl+,"}, {'F', true, false, false, L"Ctrl+F"}, {'H', true, false, false, L"Ctrl+H"}
+    },
+    { // 2: NeoVim (navigation/action shortcuts, non-trapping)
+        L"NeoVim",
+        {VK_F5, false, false, false, L"F5"}, {'N', true, false, false, L"Ctrl+N"}, {VK_OEM_3, true, false, false, L"Ctrl+`"},
+        {'P', true, false, false, L"Ctrl+P"}, {'D', true, false, false, L"Ctrl+D"}, {'K', true, true, false, L"Ctrl+Shift+K"},
+        {'K', false, false, true, L"Alt+K"}, {'J', false, false, true, L"Alt+J"}, {VK_OEM_2, true, false, false, L"Ctrl+/"},
+        {'G', true, false, false, L"Ctrl+G"}, {VK_OEM_COMMA, true, false, false, L"Ctrl+,"}, {'F', true, false, false, L"Ctrl+F"}, {'H', true, false, false, L"Ctrl+H"}
+    },
+    { // 3: JetBrains
+        L"JetBrains",
+        {VK_F10, false, true, false, L"Shift+F10"}, {'1', false, false, true, L"Alt+1"}, {VK_F12, false, false, true, L"Alt+F12"},
+        {'N', true, true, false, L"Ctrl+Shift+N"}, {'D', true, false, false, L"Ctrl+D"}, {'Y', true, false, false, L"Ctrl+Y"},
+        {VK_UP, true, true, false, L"Ctrl+Shift+Up"}, {VK_DOWN, true, true, false, L"Ctrl+Shift+Dn"}, {VK_OEM_2, true, false, false, L"Ctrl+/"},
+        {'G', true, false, false, L"Ctrl+G"}, {'S', true, false, true, L"Ctrl+Alt+S"}, {'F', true, false, false, L"Ctrl+F"}, {'R', true, false, false, L"Ctrl+R"}
+    },
+    { // 4: Code Blocks
+        L"Code Blocks",
+        {VK_F9, false, false, false, L"F9"}, {VK_F2, false, true, false, L"Shift+F2"}, {VK_F2, false, false, false, L"F2"},
+        {'G', false, false, true, L"Alt+G"}, {'D', true, false, false, L"Ctrl+D"}, {'L', true, false, false, L"Ctrl+L"},
+        {VK_UP, false, false, true, L"Alt+Up"}, {VK_DOWN, false, false, true, L"Alt+Down"}, {'C', true, true, false, L"Ctrl+Shift+C"},
+        {'G', true, false, false, L"Ctrl+G"}, {VK_OEM_COMMA, true, false, false, L"Ctrl+,"}, {'F', true, false, false, L"Ctrl+F"}, {'R', true, false, false, L"Ctrl+R"}
+    },
+    { // 5: Sublime Text
+        L"Sublime Text",
+        {'B', true, false, false, L"Ctrl+B"}, {'E', true, true, false, L"Ctrl+Shift+E"}, {VK_OEM_3, true, false, false, L"Ctrl+`"},
+        {'P', true, false, false, L"Ctrl+P"}, {'D', true, true, false, L"Ctrl+Shift+D"}, {'K', true, true, false, L"Ctrl+Shift+K"},
+        {VK_UP, true, true, false, L"Ctrl+Shift+Up"}, {VK_DOWN, true, true, false, L"Ctrl+Shift+Dn"}, {VK_OEM_2, true, false, false, L"Ctrl+/"},
+        {'G', true, false, false, L"Ctrl+G"}, {VK_OEM_COMMA, true, false, false, L"Ctrl+,"}, {'F', true, false, false, L"Ctrl+F"}, {'H', true, false, false, L"Ctrl+H"}
+    },
+    { // 6: Atom
+        L"Atom",
+        {VK_F5, false, false, false, L"F5"}, {VK_OEM_5, true, false, false, L"Ctrl+\\"}, {VK_OEM_3, true, false, false, L"Ctrl+`"},
+        {'P', true, false, false, L"Ctrl+P"}, {'D', true, true, false, L"Ctrl+Shift+D"}, {'K', true, true, false, L"Ctrl+Shift+K"},
+        {VK_UP, true, false, false, L"Ctrl+Up"}, {VK_DOWN, true, false, false, L"Ctrl+Down"}, {VK_OEM_2, true, false, false, L"Ctrl+/"},
+        {'G', true, false, false, L"Ctrl+G"}, {VK_OEM_COMMA, true, false, false, L"Ctrl+,"}, {'F', true, false, false, L"Ctrl+F"}, {'H', true, false, false, L"Ctrl+H"}
+    },
+    { // 7: Brackets
+        L"Brackets",
+        {VK_F5, false, false, false, L"F5"}, {'E', true, false, true, L"Ctrl+Alt+E"}, {'T', true, false, true, L"Ctrl+Alt+T"},
+        {'O', true, true, false, L"Ctrl+Shift+O"}, {'D', true, false, false, L"Ctrl+D"}, {'D', true, true, false, L"Ctrl+Shift+D"},
+        {VK_UP, true, true, false, L"Ctrl+Shift+Up"}, {VK_DOWN, true, true, false, L"Ctrl+Shift+Dn"}, {VK_OEM_2, true, false, false, L"Ctrl+/"},
+        {'G', true, false, false, L"Ctrl+G"}, {VK_OEM_COMMA, true, false, false, L"Ctrl+,"}, {'F', true, false, false, L"Ctrl+F"}, {'H', true, false, false, L"Ctrl+H"}
+    }
+};
+static inline bool matchCombo(const KeyCombo &kc, WPARAM w, bool ctrl, bool shift, bool alt)
+{
+    return kc.vk != 0 && (int)w == kc.vk && ctrl == kc.ctrl && shift == kc.shift && alt == kc.alt;
 }
 
 // ---------------------------------------------------------------------------
@@ -257,6 +486,7 @@ struct Settings
     bool haloMode = false;
     bool haloNoise = false;
     int haloUiPct = 100;    // 0..200
+    int keymap = 0;         // 0=CatPP .. 7=Brackets
     int expSide = 0;        // 0=left, 1=right
     int expW = 240;         // logical px
     int secDock = 0;        // 0=bottom, 1=top, 2=left, 3=right
@@ -281,6 +511,16 @@ static std::wstring gFlagsEditBuf;
 static int gSetHover = -1;
 static int gSetSliderDrag = 0; // 0=none, 31=ui glow
 static RECT gSliderRc[1]{};
+static int gSetDrop = 0;            // 0=none, 1=theme dropdown, 2=keymap dropdown
+static int gSetDropHover = -1;
+static int gThemeSubGroup = -1;     // THEME_GROUPS index whose variant submenu is open
+static int gThemeSubHover = -1;
+static int gThemePreviewBackup = -1;
+static RECT gSetDropBtnRc[2]{};     // 0=Theme, 1=Keymap
+static RECT gSetDropRc{}, gThemeSubRc{};
+static std::vector<std::pair<RECT, int>> gSetDropHits;  // group index or keymap id
+static std::vector<std::pair<RECT, int>> gThemeSubHits; // actual theme index
+static inline const KeymapDef &KM() { return KEYMAPS[std::clamp(gSet.keymap, 0, kNumKeymaps - 1)]; }
 struct SlideBox { float x = 0, y = 0, w = 0, h = 0, r = 0, a = 0; bool init = false; };
 static SlideBox gTopLSlide, gTopRSlide, gExpSlide;
 // Instant built-in Open / Save / Open Folder modal (all in-app)
@@ -1362,8 +1602,9 @@ static int expFindIdxByKey(const std::vector<ExpEntry> &list, const std::wstring
 }
 static void applyTheme(HWND h, int idx, bool disableHaloOnLight = true)
 {
-    gThemeIdx = std::clamp(idx, 0, 4);
-    if (disableHaloOnLight && gThemeIdx == 4) { gSet.haloMode = false; gSet.haloNoise = false; }
+    gThemeIdx = std::clamp(idx, 0, kNumThemes - 1);
+    if (disableHaloOnLight && (gThemeIdx == kThemeLight || gThemeIdx == kThemeLatte))
+    { gSet.haloMode = false; gSet.haloNoise = false; }
     if (h)
     {
         BOOL dark = !isLightTheme();
@@ -1628,6 +1869,7 @@ static void saveSettings()
         << "haloMode=" << (gSet.haloMode ? 1 : 0) << "\n"
         << "haloNoise=" << (gSet.haloNoise ? 1 : 0) << "\n"
         << "haloUiPct=" << gSet.haloUiPct << "\n"
+        << "keymap=" << gSet.keymap << "\n"
         << "expSide=" << gSet.expSide << "\n"
         << "expW=" << gSet.expW << "\n"
         << "secDock=" << gSet.secDock << "\n"
@@ -1660,7 +1902,8 @@ static void loadSettings()
         long lv = strtol(v.c_str(), &ep, 10);
         bool validInt = (!v.empty() && ep && *ep == '\0');
         int iv = validInt ? (int)lv : 0;
-        if (validInt && k == "theme" && iv >= 0 && iv <= 4) gSet.theme = iv;
+        if (validInt && k == "theme" && iv >= 0 && iv < kNumThemes) gSet.theme = iv;
+        else if (validInt && k == "keymap" && iv >= 0 && iv < kNumKeymaps) gSet.keymap = iv;
         else if (validInt && k == "fontPt" && iv >= 8 && iv <= 32) gSet.fontPt = iv;
         else if (validInt && k == "tabSize" && (iv == 2 || iv == 4)) gSet.tabSize = iv;
         else if (validInt && k == "lineHeightPct" && iv >= 150 && iv <= 200) gSet.lineHeightPct = iv;
@@ -5171,7 +5414,7 @@ static void boxBlurRGB(const std::vector<float> &src, std::vector<float> &tmp, s
 // Blur only bright icon/text pixels inside seedRc over uniform bg (no outer box halo)
 static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
 {
-    if (!gSet.haloMode || isLightTheme() || gSet.haloUiPct <= 0 || !gBackBits || gBackW <= 0 || gBackH <= 0) return;
+    if ((!gSet.haloMode && !isSynthwaveTheme()) || isLightTheme() || gSet.haloUiPct <= 0 || !gBackBits || gBackW <= 0 || gBackH <= 0) return;
     GdiFlush();
     if (pad < 0) pad = dpx(11);
     int sx0 = std::max(0, (int)seedRc.left), sy0 = std::max(0, (int)seedRc.top);
@@ -5232,6 +5475,51 @@ static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad, float gain)
     }
 }
 
+static int8_t gNoiseTile[256 * 256];
+static bool gNoiseTileInit = false;
+static void ensureNoiseTile()
+{
+    if (gNoiseTileInit) return;
+    uint32_t rng = 0xC47BB202u;
+    auto nxt = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (int)(rng & 0xFF); };
+    for (int i = 0; i < 256 * 256; i++)
+        gNoiseTile[i] = (int8_t)(((nxt() + nxt()) >> 1) - 128);
+    gNoiseTileInit = true;
+}
+static void applyNoiseRect(const RECT &rc, int rad = 0, int scrollOffY = 0)
+{
+    if (!gSet.haloNoise || !gBackBits || gBackW <= 0 || gBackH <= 0) return;
+    ensureNoiseTile();
+    GdiFlush();
+    int x0 = std::max(0, (int)rc.left), y0 = std::max(0, (int)rc.top);
+    int x1 = std::min(gBackW, (int)rc.right), y1 = std::min(gBackH, (int)rc.bottom);
+    if (x1 <= x0 || y1 <= y0) return;
+    int amp = isLightTheme() ? 5 : ((gThemeIdx == 0 || gThemeIdx == 3 || isSynthwaveTheme()) ? 11 : 8);
+    int r = std::max(0, rad), r2 = r * r;
+    for (int y = y0; y < y1; y++)
+    {
+        uint32_t *row = gBackBits + (size_t)y * gBackW;
+        int ny = ((y + scrollOffY) & 255) << 8;
+        int dy = (r > 0 && y < rc.top + r) ? (rc.top + r - y) : ((r > 0 && y >= rc.bottom - r) ? (y - (rc.bottom - r - 1)) : 0);
+        for (int x = x0; x < x1; x++)
+        {
+            if (dy > 0)
+            {
+                int dx = (x < rc.left + r) ? (rc.left + r - x) : ((x >= rc.right - r) ? (x - (rc.right - r - 1)) : 0);
+                if (dx > 0 && dx * dx + dy * dy > r2) continue;
+            }
+            int n = ((int)gNoiseTile[ny | (x & 255)] * amp) >> 7;
+            if (!n) { row[x] |= 0xFF000000u; continue; }
+            uint32_t px = row[x];
+            int cr = (int)((px >> 16) & 0xFF) + n; if ((unsigned)cr > 255u) cr = cr < 0 ? 0 : 255;
+            int cg = (int)((px >> 8) & 0xFF) + n;  if ((unsigned)cg > 255u) cg = cg < 0 ? 0 : 255;
+            int cb = (int)(px & 0xFF) + n;         if ((unsigned)cb > 255u) cb = cb < 0 ? 0 : 255;
+            if (cr == 13 && cg == 11 && cb == 12) cr = 14;
+            row[x] = 0xFF000000u | (cr << 16) | (cg << 8) | cb;
+        }
+    }
+}
+
 static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1, int y1, const ThemeColors &t, int scrollOffY = 0)
 {
     if (!bits) return;
@@ -5242,7 +5530,8 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
     // 1. Quarter-res (4x4) token extraction + branchless row-major blur -> fixed-point uint16 grid
     int gw = (x1 - x0 + 3) / 4, gh = (y1 - y0 + 3) / 4;
     static std::vector<uint16_t> combI;
-    bool doHalo = (gSet.haloMode && !isLightTheme() && gw > 2 && gh > 2);
+    bool synth = isSynthwaveTheme();
+    bool doHalo = ((synth || (gSet.haloMode && !isLightEditor())) && gw > 2 && gh > 2);
     if (doHalo)
     {
         static std::vector<float> seed, tmp, inner1, inner2, outer1, outer2;
@@ -5250,8 +5539,9 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
         seed.assign(cnt, 0.0f);
         bool anySeed = false;
         int bgLum = std::max((int)GetRValue(t.bgEditor), std::max((int)GetGValue(t.bgEditor), (int)GetBValue(t.bgEditor)));
-        bool darkFilm = (gThemeIdx == 0 || gThemeIdx == 3);
-        int lumGate = bgLum + (darkFilm ? 110 : 122);
+        bool darkFilm = (gThemeIdx == 0 || gThemeIdx == 3 || synth);
+        int lumGate = bgLum + (synth ? 80 : (darkFilm ? 110 : 122));
+        int satGate = synth ? 24 : 36;
         int cR = GetRValue(t.comment), cG = GetGValue(t.comment), cB = GetBValue(t.comment);
         for (int hy = 0; hy < gh; hy++)
         {
@@ -5271,11 +5561,11 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
                         if (mx <= lumGate) continue;
                         int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
                         int sat = mx - mn;
-                        if (sat > 36)
+                        if (sat > satGate)
                         {
                             int dr = r - cR, dg = g - cG, db = b - cB;
                             if (dr * dr + dg * dg + db * db < 2800) continue;
-                            float wgt = sat >= 104 ? 1.0f : (float)(sat - 36) * (1.0f / 68.0f);
+                            float wgt = sat >= (satGate + 68) ? 1.0f : (float)(sat - satGate) * (1.0f / 68.0f);
                             ar += r * wgt; ag += g * wgt; ab += b * wgt;
                         }
                     }
@@ -5296,9 +5586,9 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
             boxBlurRGB(inner1, tmp, inner2, gw, gh, 2);
             boxBlurRGB(seed, tmp, outer1, gw, gh, 5);
             boxBlurRGB(outer1, tmp, outer2, gw, gh, 5);
-            float codeScale = 0.50f; // fixed 50% Code Glow intensity
-            float kIn = (darkFilm ? 1.15f : 0.90f) * codeScale * 16.0f;
-            float kOut = (darkFilm ? 1.25f : 0.95f) * codeScale * 16.0f;
+            float codeScale = synth ? 0.65f : 0.50f;
+            float kIn = (synth ? 1.25f : (darkFilm ? 1.15f : 0.90f)) * codeScale * 16.0f;
+            float kOut = (synth ? 1.45f : (darkFilm ? 1.25f : 0.95f)) * codeScale * 16.0f;
             for (size_t i = 0; i < cnt; i++)
             {
                 float v = inner2[i] * kIn + outer2[i] * kOut;
@@ -5308,18 +5598,9 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
     }
 
     // 2. Cached matte film grain tile (256x256, zero flicker)
-    static int8_t gNoise[256 * 256];
-    static bool gNoiseInit = false;
-    if (gSet.haloNoise && !gNoiseInit)
-    {
-        uint32_t rng = 0xC47BB202u;
-        auto nxt = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (int)(rng & 0xFF); };
-        for (int i = 0; i < 256 * 256; i++)
-            gNoise[i] = (int8_t)(((nxt() + nxt()) >> 1) - 128);
-        gNoiseInit = true;
-    }
+    if (gSet.haloNoise) ensureNoiseTile();
     if (!doHalo && !gSet.haloNoise) return;
-    int amp = (gThemeIdx == 0 || gThemeIdx == 3) ? 11 : 8;
+    int amp = isLightEditor() ? 5 : ((gThemeIdx == 0 || gThemeIdx == 3 || synth) ? 11 : 8);
     bool doNoise = gSet.haloNoise;
 
     // 3. Single merged read-modify-write sweep (integer fixed-point 4x4 bilinear, zero floats!)
@@ -5332,7 +5613,7 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
         {
             for (int x = x0; x < x1; x++)
             {
-                int n = ((int)gNoise[ny | (x & 255)] * amp) >> 7;
+                int n = ((int)gNoiseTile[ny | (x & 255)] * amp) >> 7;
                 if (!n) { row[x] |= 0xFF000000u; continue; }
                 uint32_t px = row[x];
                 int r = (int)((px >> 16) & 0xFF) + n; if ((unsigned)r > 255u) r = r < 0 ? 0 : 255;
@@ -5359,7 +5640,7 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
             int gr = (rA[iA] * w00 + rA[iB] * w10 + rB[iA] * w01 + rB[iB] * w11) >> 8;
             int gg = (rA[iA + 1] * w00 + rA[iB + 1] * w10 + rB[iA + 1] * w01 + rB[iB + 1] * w11) >> 8;
             int gb = (rA[iA + 2] * w00 + rA[iB + 2] * w10 + rB[iA + 2] * w01 + rB[iB + 2] * w11) >> 8;
-            int n = doNoise ? (((int)gNoise[ny | (x & 255)] * amp) >> 7) : 0;
+            int n = doNoise ? (((int)gNoiseTile[ny | (x & 255)] * amp) >> 7) : 0;
             if ((gr | gg | gb | n) == 0) { row[x] |= 0xFF000000u; continue; }
             uint32_t px = row[x];
             int r = (int)((px >> 16) & 0xFF) + gr + n; if ((unsigned)r > 255u) r = r < 0 ? 0 : 255;
@@ -5435,6 +5716,9 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     int visCols = std::max(8, (int)((er.right - codeX) / gCharW) + 4);
 
     bool flcCanvasMode = (ed.flcType != 0 && !gFlcSource && !ed.isBinary);
+    ThemeColors edT = t;
+    edT.text = edTextCol(); edT.muted = edMutedCol(); edT.lineHl = edLineHlCol();
+    edT.selBg = edSelBgCol(); edT.border = edBorderCol(); edT.accent = edAccentCol();
 
     // Cached editor surface (skips text layout, GDI draws, Halo blur & noise on caret blink/hover/modals!)
     int ecX = er.left, ecY = er.top - edPad(), ecW = std::max(0, (int)(er.right - er.left)), ecH = std::max(0, (int)(er.bottom - ecY));
@@ -5482,7 +5766,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 g.SetClip(Rect(std::max(rx, codeX), std::max(ry, ecY),
                                std::max(0, (rx + rw) - std::max(rx, codeX)),
                                std::max(0, (ry + rh) - std::max(ry, ecY))));
-                SolidBrush hb(Color(a, GetRValue(t.text), GetGValue(t.text), GetBValue(t.text)));
+                SolidBrush hb(Color(a, GetRValue(edT.text), GetGValue(edT.text), GetBValue(edT.text)));
                 float cw = (float)gCaretW, ch = (float)gCaretH;
                 float rad = std::min(cw * 0.5f, 1.5f);
                 GraphicsPath hp;
@@ -5510,10 +5794,11 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         int drawY0 = ecY, drawY1 = ecY + ecH;
         if (canShift)
         {
+            int haloPad = (gSet.haloMode || isSynthwaveTheme()) ? std::max(dpx(44), 40) : 0;
             if (scrollDy > 0)
             {
                 BitBlt(dc, ecX, ecY, ecW, ecH - scrollDy, gEdCacheDC, 0, scrollDy, SRCCOPY);
-                drawY0 = std::max(ecY, ecY + ecH - scrollDy - (gSet.haloMode ? std::max(dpx(44), 40) : 0));
+                drawY0 = std::max(ecY, ecY + ecH - scrollDy - haloPad);
                 drawY1 = ecY + ecH;
             }
             else
@@ -5521,7 +5806,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 int ad = -scrollDy;
                 BitBlt(dc, ecX, ecY + ad, ecW, ecH - ad, gEdCacheDC, 0, 0, SRCCOPY);
                 drawY0 = ecY;
-                drawY1 = std::min(ecY + ecH, ecY + ad + (gSet.haloMode ? std::max(dpx(44), 40) : 0));
+                drawY1 = std::min(ecY + ecH, ecY + ad + haloPad);
             }
             fillRectFast(dc, RECT{ecX, drawY0, ecX + ecW, drawY1}, t.bgEditor);
         }
@@ -5532,11 +5817,11 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         }
         if (flcCanvasMode)
         {
-            drawFlcCanvas(dc, er, t);
-            if (gSet.haloMode || gSet.haloNoise)
+            drawFlcCanvas(dc, er, edT);
+            if (gSet.haloMode || gSet.haloNoise || isSynthwaveTheme())
             {
                 GdiFlush();
-                applyHaloPass(gBackBits, gBackW, gBackH, er.left, ecY, er.right, er.bottom, t, ck.scrollY);
+                applyHaloPass(gBackBits, gBackW, gBackH, er.left, ecY, er.right, er.bottom, edT, ck.scrollY);
             }
         }
         else if (ed.isBinary)
@@ -5631,7 +5916,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             Pos bmA{-1, -1}, bmB{-1, -1};
             bool hasBM = ed.isCpp && gSet.bracketMatch && findMatchingBracket(ed.cur, bmA, bmB);
             if (!gRowClipRgn) gRowClipRgn = CreateRectRgn(0, 0, 1, 1);
-            SetDCPenColor(dc, t.border);
+            SetDCPenColor(dc, edT.border);
             HGDIOBJ guideOld = SelectObject(dc, GetStockObject(DC_PEN));
 
             // ONE SINGLE LOOP over visual rows: line number + code share exact y AND exact vertical clip [drawY0, drawY1]!
@@ -5654,7 +5939,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 if (active && gSet.lineHl && !sel)
                 {
                     RECT hl{er.left, rowTop, er.right, rowTop + gLineH};
-                    fillRectFast(dc, hl, t.lineHl);
+                    fillRectFast(dc, hl, edT.lineHl);
                 }
 
                 if (gSet.indentGuides && vr.col0 == 0)
@@ -5678,7 +5963,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                         int fx0 = std::max(codeX, drawX0 + (int)fp * gCharW);
                         if (fx0 > er.right) break;
                         int fx1 = std::min((int)er.right, drawX0 + std::min(rowEndCol, (int)(fp + gFindQuery.size())) * gCharW);
-                        if (fx1 > fx0) roundFill(dc, RECT{fx0, rowTop + 1, fx1, rowTop + gLineH - 1}, dpx(3), t.selBg, t.accent);
+                        if (fx1 > fx0) roundFill(dc, RECT{fx0, rowTop + 1, fx1, rowTop + gLineH - 1}, dpx(3), edT.selBg, edT.accent);
                         fp += gFindQuery.size();
                     }
                 }
@@ -5691,7 +5976,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                         {
                             int bx = drawX0 + bp.col * gCharW;
                             if (bx + gCharW > codeX && bx < er.right)
-                                roundFill(dc, RECT{std::max(codeX, bx), rowTop + 1, std::min((int)er.right, bx + gCharW), rowTop + gLineH - 1}, dpx(2), t.lineHl, t.accent);
+                                roundFill(dc, RECT{std::max(codeX, bx), rowTop + 1, std::min((int)er.right, bx + gCharW), rowTop + gLineH - 1}, dpx(2), edT.lineHl, edT.accent);
                         }
                     }
                 }
@@ -5707,7 +5992,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                         int sx1 = drawX0 + vc1 * gCharW;
                         if (r < selB.row && c1 >= rowEndCol) sx1 += gCharW / 2;
                         RECT sr{std::max(codeX, sx0), rowTop + 1, std::min((int)er.right, sx1), rowTop + gLineH - 1};
-                        if (sr.right > sr.left) roundFill(dc, sr, dpx(3), t.selBg);
+                        if (sr.right > sr.left) roundFill(dc, sr, dpx(3), edT.selBg);
                     }
                 }
 
@@ -5716,7 +6001,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                     wchar_t nb[32];
                     wsprintfW(nb, L"%d.", r + 1);
                     SelectObject(dc, active ? gFontBold : gFontCode);
-                    SetTextColor(dc, active ? t.text : t.muted);
+                    SetTextColor(dc, active ? edT.text : edT.muted);
                     SetTextAlign(dc, TA_RIGHT | TA_TOP);
                     TextOutW(dc, codeX - dpx(14), textY, nb, (int)wcslen(nb));
                 }
@@ -5732,28 +6017,28 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                     size_t maxLen = std::min((size_t)rowEndCol - std::min(s0, (size_t)rowEndCol), (size_t)visCols);
                     if (maxLen > 0)
                     {
-                        SetTextColor(dc, t.text);
+                        SetTextColor(dc, edT.text);
                         TextOutW(dc, drawX0 + (int)s0 * gCharW, textY, ln.data() + s0, (int)maxLen);
                     }
                 }
                 else if (ed.lang == LANG_CPP)
                 {
                     bool inBlock = (r < (int)ed.blockAt.size()) && (ed.blockAt[r] != 0);
-                    drawHighlightedLine(dc, ln, drawX0, textY, t, inBlock, codeX, rowRight);
+                    drawHighlightedLine(dc, ln, drawX0, textY, edT, inBlock, codeX, rowRight);
                 }
                 else
                 {
-                    drawScriptLine(dc, ln, drawX0, textY, t, codeX, rowRight, ed.lang);
+                    drawScriptLine(dc, ln, drawX0, textY, edT, codeX, rowRight, ed.lang);
                 }
                 SelectClipRgn(dc, NULL);
             }
             SelectClipRgn(dc, NULL);
             SelectObject(dc, guideOld);
 
-            if (gSet.haloMode || gSet.haloNoise)
+            if (gSet.haloMode || gSet.haloNoise || isSynthwaveTheme())
             {
                 GdiFlush();
-                applyHaloPass(gBackBits, gBackW, gBackH, er.left, drawY0, er.right, drawY1, t, ck.scrollY);
+                applyHaloPass(gBackBits, gBackW, gBackH, er.left, drawY0, er.right, drawY1, edT, ck.scrollY);
             }
         }
         if (ecW > 0 && ecH > 0)
@@ -5784,7 +6069,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             gEdSbThumb = {sbX, thY, sbX + sbW, thY + thH};
             Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
             GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, (float)(sbW / 2.0f));
-            SolidBrush sb(sbThumbColor(gSbHover == 1 || gEdSbDrag));
+            SolidBrush sb(sbThumbColor(gSbHover == 1 || gEdSbDrag, isLightEditor()));
             sbg.FillPath(&sb, &gp);
         }
     }
@@ -5835,7 +6120,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         {
             RECT caretClip{codeX, ecY, (int)er.right, (int)er.bottom};
             drawSmoothCaretBeam(dc, gCaretLeadX, gCaretLeadY, gCaretTrailX, gCaretTrailY,
-                                cw, ch, alpha, t.text, caretClip);
+                                cw, ch, alpha, edT.text, caretClip);
         }
     }
 
@@ -5890,6 +6175,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             RECT dr{px + dpx(108), ry, px + pw - dpx(10), ry + rowH};
             DrawTextW(dc, s->desc, -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
+        applyNoiseRect(pr, dpx(6));
     }
 
     // Inline floating card with notched-label Find / Replace / Go-to-Line inputs (top-right)
@@ -5916,6 +6202,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             SetTextColor(dc, t.text); DrawTextW(dc, L"Replace", -1, &bRep, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SetTextColor(dc, t.bgEditor); DrawTextW(dc, L"All", -1, &bAll, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             gFindInputRc = br; gReplaceInputRc = rr; gReplaceBtnRc = bRep; gReplaceAllBtnRc = bAll;
+            applyNoiseRect(card, dpx(9));
         }
         else
         {
@@ -5925,6 +6212,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             const std::wstring &q = gFindOpen ? gFindQuery : gGotoText;
             drawNotchedInput(dc, br, gFindOpen ? L"Find" : L"Go to line", q, true, t.bgPanel, t, gFindOpen ? 1 : 2);
             if (gFindOpen) gFindInputRc = br;
+            applyNoiseRect(card, dpx(9));
         }
     }
 
@@ -5976,14 +6264,15 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                     MoveToEx(dc, px - a, py, NULL); LineTo(dc, px + a + 1, py);
                     MoveToEx(dc, px, py - a, NULL); LineTo(dc, px, py + a + 1);
                 }
-                else // Find Files: crisp AA magnifying glass
+                else // Find Files: crisp pixel-snapped magnifying glass (matching New File / New Folder sharpness)
                 {
-                    Graphics bg(dc); bg.SetSmoothingMode(SmoothingModeAntiAlias);
-                    Pen ip(Color(255, GetRValue(ic), GetGValue(ic), GetBValue(ic)), std::max(1.1f, dpxf(1.15f)));
-                    ip.SetStartCap(LineCapRound); ip.SetEndCap(LineCapRound);
-                    float rad = dpxf(4.2f), ocx = (float)cx - dpxf(1.4f), ocy = (float)cy - dpxf(1.4f);
-                    bg.DrawEllipse(&ip, ocx - rad, ocy - rad, rad * 2.0f, rad * 2.0f);
-                    bg.DrawLine(&ip, ocx + rad * 0.72f, ocy + rad * 0.72f, (float)cx + dpxf(5.4f), (float)cy + dpxf(5.4f));
+                    int ocx = cx - dpx(2), ocy = cy - dpx(2), r = std::max(3, dpx(4));
+                    HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                    Ellipse(dc, ocx - r, ocy - r, ocx + r + 1, ocy + r + 1);
+                    SelectObject(dc, ob);
+                    int hx0 = ocx + (int)lround(r * 0.72), hy0 = ocy + (int)lround(r * 0.72);
+                    int hx1 = cx + dpx(5), hy1 = cy + dpx(5);
+                    MoveToEx(dc, hx0, hy0, NULL); LineTo(dc, hx1 + 1, hy1 + 1);
                 }
                 SelectObject(dc, oPen);
                 DeleteObject(hp);
@@ -6159,6 +6448,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             dg.FillRectangle(&df, (float)pr.left, (float)pr.top, (float)(pr.right - pr.left), (float)(pr.bottom - pr.top));
             dg.DrawRectangle(&dp, (float)pr.left + 1.0f, (float)pr.top + 1.0f, (float)(pr.right - pr.left) - 2.0f, (float)(pr.bottom - pr.top) - 2.0f);
         }
+        applyNoiseRect({gExpRect.left, gExpHeadRect.bottom, gExpRect.right, gExpRect.bottom}, 0, (int)lround(gExpScrollAnim * dpx(24)));
     }
 
     // Secondary Panel (OUTPUT + live TERMINAL, zero child HWNDs, NO PROBLEMS tab)
@@ -6444,52 +6734,58 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             dg.FillRectangle(&df, (float)pr.left, (float)pr.top, (float)(pr.right - pr.left), (float)(pr.bottom - pr.top));
             dg.DrawRectangle(&dp, (float)pr.left + 1.0f, (float)pr.top + 1.0f, (float)(pr.right - pr.left) - 2.0f, (float)(pr.bottom - pr.top) - 2.0f);
         }
+        applyNoiseRect({gSecRect.left, gSecHeadRect.bottom, gSecRect.right, gSecRect.bottom}, 0);
     }
 
-    // Built-in rounded Keyboard Shortcuts modal (Ctrl+K)
+    // Built-in rounded Keyboard Shortcuts modal (Ctrl+K) — dynamically shows active keymap
     if (gShortcutsOpen)
     {
-        int pw = std::min(dpx(640), w - dpx(40)), ph = std::min(dpx(404), std::max(dpx(200), h - dpx(24)));
+        const KeymapDef &km = KM();
+        int pw = std::min(dpx(660), w - dpx(40)), ph = std::min(dpx(430), std::max(dpx(200), h - dpx(24)));
         int px = (w - pw) / 2, py = (h - ph) / 2;
         gShortcutsRc = {px, py, px + pw, py + ph};
         drawShadow(dc, gShortcutsRc, dpx(10));
         roundFill(dc, gShortcutsRc, dpx(10), t.bgPanel, t.border);
         SelectObject(dc, gFontBold);
         SetTextColor(dc, t.text);
+        std::wstring sht = std::wstring(L"Keyboard Shortcuts  \u00B7  ") + km.name;
         RECT hr{px + dpx(20), py + dpx(16), px + pw - dpx(20), py + dpx(40)};
-        DrawTextW(dc, L"Keyboard Shortcuts  (Ctrl+K)", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        static const wchar_t *keys[][2] = {
+        DrawTextW(dc, sht.c_str(), -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        const wchar_t *keys[][2] = {
             {L"Ctrl+N", L"New file"}, {L"Ctrl+O", L"Open file"},
-            {L"Ctrl+Shift+O", L"Open folder"}, {L"Ctrl+P", L"Quick switch"},
-            {L"Ctrl+S", L"Save file"}, {L"Ctrl+E / Ctrl+B", L"Toggle Explorer"},
-            {L"Ctrl+J", L"Secondary panel"}, {L"Ctrl+R", L"Compile & Run"},
-            {L"Ctrl+,", L"Settings"}, {L"Ctrl+K", L"Shortcuts menu"},
-            {L"Ctrl+T", L"Cycle theme"}, {L"Ctrl+F / F3", L"Find / Next"},
-            {L"Ctrl+H", L"Find & Replace"}, {L"Ctrl+G", L"Go to line"},
-            {L"Ctrl+/", L"Toggle comment"}, {L"Ctrl+D", L"Duplicate line"},
-            {L"Alt+Up / Down", L"Move line"}, {L"Ctrl++ / - / 0", L"Zoom / Reset"}
+            {L"Ctrl+Shift+O", L"Open folder"}, {km.quickOpen.label, L"Quick switch"},
+            {L"Ctrl+S", L"Save file"}, {km.explorer.label, L"Toggle Explorer"},
+            {km.panel.label, L"Secondary panel"}, {km.run.label, L"Compile & Run"},
+            {km.settings.label, L"Settings"}, {L"Ctrl+K", L"Shortcuts menu"},
+            {L"Ctrl+T", L"Cycle theme"}, {km.find.label, L"Find"},
+            {km.replace.label, L"Find & Replace"}, {km.gotoLine.label, L"Go to line"},
+            {km.comment.label, L"Toggle comment"}, {km.dupLine.label, L"Duplicate line"},
+            {km.delLine.label, L"Delete line"}, {km.moveUp.label, L"Move line up"},
+            {km.moveDn.label, L"Move line down"}, {L"Ctrl++ / - / 0", L"Zoom / Reset"}
         };
         SelectObject(dc, gFontUI);
-        int colW = (pw - dpx(40)) / 2, rh = dpx(34);
-        for (int i = 0; i < 18; i++)
+        int colW = (pw - dpx(40)) / 2, rh = dpx(32);
+        for (int i = 0; i < 20; i++)
         {
             int cx = px + dpx(20) + (i % 2) * colW;
             int cy = py + dpx(54) + (i / 2) * rh;
-            RECT kr{cx, cy, cx + dpx(146), cy + rh};
-            RECT dr{cx + dpx(154), cy, cx + colW - dpx(8), cy + rh};
+            RECT kr{cx, cy, cx + dpx(150), cy + rh};
+            RECT dr{cx + dpx(158), cy, cx + colW - dpx(8), cy + rh};
             SetTextColor(dc, t.accent);
             DrawTextW(dc, keys[i][0], -1, &kr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             SetTextColor(dc, t.text);
             DrawTextW(dc, keys[i][1], -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
+        applyNoiseRect(gShortcutsRc, dpx(10));
     }
 
     // Built-in rounded Settings panel (Ctrl+,)
-    gSetHits.clear();
+    gSetHits.clear(); gSetDropHits.clear(); gThemeSubHits.clear();
+    gSetDropBtnRc[0] = gSetDropBtnRc[1] = gSetDropRc = gThemeSubRc = {};
     if (gSettingsOpen)
     {
-        int pw = std::min(dpx(660), w - dpx(40));
-        int ph = std::min(dpx(586), std::max(dpx(260), h - dpx(24)));
+        int pw = std::min(dpx(640), w - dpx(40));
+        int ph = std::min(dpx(584), std::max(dpx(260), h - dpx(24)));
         int px = (w - pw) / 2, py = (h - ph) / 2;
         gSetPanelRc = {px, py, px + pw, py + ph};
         drawShadow(dc, gSetPanelRc, dpx(10));
@@ -6497,27 +6793,50 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
 
         SelectObject(dc, gFontBold);
         SetTextColor(dc, t.text);
-        RECT hr{px + dpx(20), py + dpx(13), px + pw - dpx(20), py + dpx(37)};
+        RECT hr{px + dpx(20), py + dpx(12), px + pw - dpx(20), py + dpx(36)};
         DrawTextW(dc, L"Settings  (Ctrl+,)", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         SelectObject(dc, gFontUI);
-        int ry = py + dpx(46), rh = dpx(32);
-        auto drawRow = [&](const wchar_t *label, const wchar_t *btnTxt, int id, bool active) {
+        int ry = py + dpx(44), rh = dpx(30);
+        auto drawRow = [&](const wchar_t *label, const wchar_t *btnTxt, int id, bool active, bool disabled = false) {
             SetTextColor(dc, t.text);
-            RECT lr{px + dpx(20), ry, px + pw - dpx(155), ry + rh};
+            RECT lr{px + dpx(20), ry, px + pw - dpx(195), ry + rh};
             DrawTextW(dc, label, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            RECT br{px + pw - dpx(148), ry + dpx(4), px + pw - dpx(20), ry + rh - dpx(4)};
-            COLORREF fill = active ? (gSetHover == id ? accentHoverCol() : t.accent)
-                                   : (gSetHover == id ? t.lineHl : t.bgEditor);
-            COLORREF brd = active ? fill : t.border;
+            RECT br{px + pw - dpx(148), ry + dpx(3), px + pw - dpx(20), ry + rh - dpx(3)};
+            COLORREF fill = disabled ? t.bgEditor
+                                     : (active ? (gSetHover == id ? accentHoverCol() : t.accent)
+                                               : (gSetHover == id ? t.lineHl : t.bgEditor));
+            COLORREF brd = (active && !disabled) ? fill : t.border;
             roundFill(dc, br, dpx(6), fill, brd);
-            SetTextColor(dc, active ? t.bgEditor : t.text);
+            SetTextColor(dc, disabled ? t.muted : (active ? t.bgEditor : t.text));
             DrawTextW(dc, btnTxt, -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            if (!active && gSetHover == id)
+            if (!disabled && !active && gSetHover == id)
             {
                 RECT sr{br.left + dpx(4), br.top + dpx(3), br.right - dpx(4), br.bottom - dpx(3)};
                 applyInkHalo(sr, fill, dpx(9), 1.35f);
             }
+            if (!disabled) gSetHits.push_back({br, id});
+            ry += rh;
+        };
+        auto drawDropBtn = [&](const wchar_t *label, const std::wstring &valTxt, int id, int dropIdx) {
+            SetTextColor(dc, t.text);
+            RECT lr{px + dpx(20), ry, px + pw - dpx(230), ry + rh};
+            DrawTextW(dc, label, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            RECT br{px + pw - dpx(214), ry + dpx(3), px + pw - dpx(20), ry + rh - dpx(3)};
+            gSetDropBtnRc[dropIdx] = br;
+            bool open = (gSetDrop == dropIdx + 1);
+            COLORREF fill = (open || gSetHover == id) ? t.lineHl : t.bgEditor;
+            roundFill(dc, br, dpx(6), fill, open ? t.accent : t.border);
+            RECT tr{br.left + dpx(10), br.top, br.right - dpx(24), br.bottom};
+            SetTextColor(dc, t.text);
+            DrawTextW(dc, valTxt.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            // Crisp chevron down
+            int ccx = br.right - dpx(13), ccy = (br.top + br.bottom) / 2, cs = dpx(3);
+            SetDCPenColor(dc, open ? t.text : t.muted);
+            HGDIOBJ op = SelectObject(dc, GetStockObject(DC_PEN));
+            MoveToEx(dc, ccx - cs, ccy - cs / 2, NULL); LineTo(dc, ccx, ccy + cs / 2 + 1); LineTo(dc, ccx + cs + 1, ccy - cs / 2 - 1);
+            SelectObject(dc, op);
+            if (gSetHover == id && !open) applyInkHalo(tr, fill, dpx(8), 1.15f);
             gSetHits.push_back({br, id});
             ry += rh;
         };
@@ -6626,46 +6945,15 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             gSetHits.push_back({bp, idPlus});
             ry += rh;
         };
-        // 5-segment pill Theme switcher (AMOLED | One Dark | Dark Modern | Halo | Light)
-        {
-            SetTextColor(dc, t.text);
-            RECT lr{px + dpx(20), ry, px + dpx(155), ry + rh};
-            DrawTextW(dc, L"Theme", -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            RECT track{std::max((int)(px + dpx(110)), (int)(px + pw - dpx(522))), ry + dpx(3), px + pw - dpx(20), ry + rh - dpx(3)};
-            roundFill(dc, track, dpx(8), t.bgEditor, t.border);
-            int segW = (track.right - track.left - dpx(6)) / 5;
-            for (int ti = 0; ti < 5; ti++)
-            {
-                int sx = track.left + dpx(3) + ti * segW;
-                RECT sr{sx, track.top + dpx(3), (ti == 4) ? (track.right - dpx(3)) : (sx + segW), track.bottom - dpx(3)};
-                if (gThemeIdx == ti)
-                {
-                    drawShadow(dc, sr, dpx(6));
-                    roundFill(dc, sr, dpx(6), t.accent);
-                    SetTextColor(dc, t.bgEditor);
-                }
-                else
-                {
-                    if (gSetHover == 20 + ti) roundFill(dc, sr, dpx(6), t.lineHl);
-                    SetTextColor(dc, gSetHover == 20 + ti ? t.text : t.muted);
-                }
-                DrawTextW(dc, THEMES[ti].name, -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                if (gThemeIdx != ti && gSetHover == 20 + ti)
-                {
-                    RECT tr2{sr.left + dpx(4), sr.top + dpx(2), sr.right - dpx(4), sr.bottom - dpx(2)};
-                    applyInkHalo(tr2, t.lineHl, dpx(9), 1.35f);
-                }
-                gSetHits.push_back({sr, 20 + ti});
-            }
-            ry += rh;
-        }
+        drawDropBtn(L"Theme", themeDisplayLabel(gThemeIdx), 40, 0);
+        drawDropBtn(L"Keymap", KM().name, 41, 1);
         drawStepper(L"Font Size", std::to_wstring(gFontPt) + L" pt", 2, 3);
         drawRow(L"Tab Size", gSet.tabSize == 2 ? L"2 spaces" : L"4 spaces", 4, false);
         drawStepper(L"Line Height", std::to_wstring(gSet.lineHeightPct) + L"%", 9, 11);
         static const wchar_t *cNames[3] = {L"Smooth", L"Classic", L"Solid"};
         drawRow(L"Caret Style", cNames[gSet.caretStyle], 10, true);
         drawRow(L"Word Wrap", gSet.wordWrap ? L"On" : L"Off", 13, gSet.wordWrap);
-        drawRow(L"Halo Glow", gSet.haloMode ? L"On" : L"Off", 14, gSet.haloMode);
+        drawRow(L"Halo Glow", isSynthwaveTheme() ? L"Built-in" : (gSet.haloMode ? L"On" : L"Off"), 14, gSet.haloMode && !isSynthwaveTheme(), isSynthwaveTheme());
         drawSlider(L"UI Glow", gSet.haloUiPct, 0, 200, L"%", 31, 0);
         drawRow(L"Film Noise", gSet.haloNoise ? L"On" : L"Off", 15, gSet.haloNoise);
         drawRow(L"Auto-Close Pairs", gSet.autoClose ? L"On" : L"Off", 5, gSet.autoClose);
@@ -6674,16 +6962,96 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         drawRow(L"Bracket Match", gSet.bracketMatch ? L"On" : L"Off", 8, gSet.bracketMatch);
 
         // Editable Compiler path & flags rows with notched floating labels
-        ry += dpx(16);
+        ry += dpx(12);
         RECT cb{px + dpx(20), ry, px + pw - dpx(20), ry + dpx(36)};
         std::wstring showC = gCompEditing ? gCompEditBuf : (gSet.compiler.empty() ? gCompilerPath : gSet.compiler);
         drawNotchedInput(dc, cb, L"Compiler (auto / g++.exe)", showC, gCompEditing, t.bgPanel, t, 4);
         gSetHits.push_back({cb, 12});
-        ry += dpx(52);
+        ry += dpx(50);
         RECT fb{px + dpx(20), ry, px + pw - dpx(20), ry + dpx(36)};
         std::wstring showF = gFlagsEditing ? gFlagsEditBuf : (gSet.compFlags.empty() ? L"-O2" : gSet.compFlags);
         drawNotchedInput(dc, fb, L"Compiler flags (default: -O2)", showF, gFlagsEditing, t.bgPanel, t, 9);
         gSetHits.push_back({fb, 32});
+        applyNoiseRect(gSetPanelRc, dpx(10));
+
+        // Theme / Keymap floating dropdowns (+ side variant submenu for theme groups)
+        if (gSetDrop == 1 || gSetDrop == 2)
+        {
+            bool isTheme = (gSetDrop == 1);
+            const RECT &anchor = gSetDropBtnRc[isTheme ? 0 : 1];
+            int cnt = isTheme ? kNumThemeGroups : kNumKeymaps;
+            int drh = dpx(26), dw = anchor.right - anchor.left, dh = cnt * drh + dpx(8);
+            int dx = anchor.left, dy = anchor.bottom + dpx(4);
+            if (dy + dh > h - dpx(8)) dy = std::max(topBarH() + dpx(4), (int)anchor.top - dh - dpx(4));
+            gSetDropRc = {dx, dy, dx + dw, dy + dh};
+            drawShadow(dc, gSetDropRc, dpx(7));
+            roundFill(dc, gSetDropRc, dpx(7), t.bgPanel, t.border);
+            SelectObject(dc, gFontUI);
+            int curGrp = themeGroupOf(gThemeIdx);
+            int subAnchorY = dy;
+            for (int i = 0; i < cnt; i++)
+            {
+                RECT ir{dx + dpx(4), dy + dpx(4) + i * drh, dx + dw - dpx(4), dy + dpx(4) + (i + 1) * drh};
+                bool hov = (gSetDropHover == i) || (isTheme && gThemeSubGroup == i);
+                bool sel = isTheme ? (curGrp == i) : (gSet.keymap == i);
+                if (hov) roundFill(dc, ir, dpx(4), t.selBg);
+                else if (sel) roundFill(dc, ir, dpx(4), t.lineHl);
+                RECT itr{ir.left + dpx(8), ir.top, ir.right - dpx(20), ir.bottom};
+                SetTextColor(dc, hov ? selTextCol() : (sel ? t.accent : t.text));
+                const wchar_t *lbl = isTheme ? THEME_GROUPS[i].label : KEYMAPS[i].name;
+                DrawTextW(dc, lbl, -1, &itr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                if (isTheme && THEME_GROUPS[i].count > 1)
+                {
+                    int ccx = ir.right - dpx(9), ccy = (ir.top + ir.bottom) / 2, cs = dpx(3);
+                    SetDCPenColor(dc, hov ? selMutedCol() : t.muted);
+                    HGDIOBJ op = SelectObject(dc, GetStockObject(DC_PEN));
+                    MoveToEx(dc, ccx - cs / 2, ccy - cs, NULL); LineTo(dc, ccx + cs / 2 + 1, ccy); LineTo(dc, ccx - cs / 2 - 1, ccy + cs + 1);
+                    SelectObject(dc, op);
+                    if (gThemeSubGroup == i) subAnchorY = ir.top - dpx(4);
+                }
+                else if (sel)
+                {
+                    SetTextColor(dc, hov ? selMutedCol() : t.muted);
+                    RECT dot{ir.right - dpx(18), ir.top, ir.right - dpx(6), ir.bottom};
+                    DrawTextW(dc, L"\u2022", -1, &dot, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+                gSetDropHits.push_back({ir, i});
+            }
+            applyNoiseRect(gSetDropRc, dpx(7));
+
+            // Side variant submenu for One Dark / Monokai / Catppuccin
+            if (isTheme && gThemeSubGroup >= 0 && gThemeSubGroup < kNumThemeGroups && THEME_GROUPS[gThemeSubGroup].count > 1)
+            {
+                const auto &grp = THEME_GROUPS[gThemeSubGroup];
+                int sw = dpx(164), sh = grp.count * drh + dpx(8);
+                int sx = gSetDropRc.right + dpx(4);
+                if (sx + sw > w - dpx(6)) sx = std::max(dpx(6), (int)gSetDropRc.left - sw - dpx(4));
+                int sy = std::clamp(subAnchorY, topBarH() + dpx(4), std::max(topBarH() + dpx(4), h - sh - dpx(8)));
+                gThemeSubRc = {sx, sy, sx + sw, sy + sh};
+                drawShadow(dc, gThemeSubRc, dpx(7));
+                roundFill(dc, gThemeSubRc, dpx(7), t.bgPanel, t.border);
+                for (int k = 0; k < grp.count; k++)
+                {
+                    int ti = grp.ids[k];
+                    RECT ir{sx + dpx(4), sy + dpx(4) + k * drh, sx + sw - dpx(4), sy + dpx(4) + (k + 1) * drh};
+                    bool hov = (gThemeSubHover == k);
+                    bool sel = (gThemeIdx == ti);
+                    if (hov) roundFill(dc, ir, dpx(4), t.selBg);
+                    else if (sel) roundFill(dc, ir, dpx(4), t.lineHl);
+                    RECT itr{ir.left + dpx(8), ir.top, ir.right - dpx(20), ir.bottom};
+                    SetTextColor(dc, hov ? selTextCol() : (sel ? t.accent : t.text));
+                    DrawTextW(dc, THEMES[ti].name, -1, &itr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                    if (sel)
+                    {
+                        SetTextColor(dc, hov ? selMutedCol() : t.muted);
+                        RECT dot{ir.right - dpx(18), ir.top, ir.right - dpx(6), ir.bottom};
+                        DrawTextW(dc, L"\u2022", -1, &dot, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                    gThemeSubHits.push_back({ir, ti});
+                }
+                applyNoiseRect(gThemeSubRc, dpx(7));
+            }
+        }
     }
 
     // Custom frameless Topbar (Step 3)
@@ -6804,9 +7172,10 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         if (gMenuOpen >= 0)
         {
             struct MItem { const wchar_t *label, *key; };
-            static const MItem fItems[] = {{L"New", L"Ctrl+N"}, {L"New Session", L""}, {L"Open File", L"Ctrl+O"}, {L"Open Folder", L"Ctrl+Shift+O"}, {L"Quick Switch", L"Ctrl+P"}, {L"Save", L"Ctrl+S"}, {L"Settings...", L"Ctrl+,"}, {L"Exit", L""}};
-            static const MItem eItems[] = {{L"Undo", L"Ctrl+Z"}, {L"Redo", L"Ctrl+Y"}, {L"Find", L"Ctrl+F"}, {L"Replace", L"Ctrl+H"}, {L"Go to Line", L"Ctrl+G"}, {L"Comment", L"Ctrl+/"}};
-            static const MItem vItems[] = {{L"Explorer", L"Ctrl+E"}, {L"Secondary Panel", L"Ctrl+J"}, {L"Run", L"Ctrl+R"}, {L"Shortcuts", L"Ctrl+K"}, {L"Cycle Theme", L"Ctrl+T"}, {L"Zoom In", L"Ctrl++"}, {L"Zoom Out", L"Ctrl+-"}, {L"Reset Zoom", L"Ctrl+0"}};
+            const KeymapDef &km = KM();
+            const MItem fItems[] = {{L"New", L"Ctrl+N"}, {L"New Session", L""}, {L"Open File", L"Ctrl+O"}, {L"Open Folder", L"Ctrl+Shift+O"}, {L"Quick Switch", km.quickOpen.label}, {L"Save", L"Ctrl+S"}, {L"Settings...", km.settings.label}, {L"Exit", L""}};
+            const MItem eItems[] = {{L"Undo", L"Ctrl+Z"}, {L"Redo", L"Ctrl+Y"}, {L"Find", km.find.label}, {L"Replace", km.replace.label}, {L"Go to Line", km.gotoLine.label}, {L"Comment", km.comment.label}};
+            const MItem vItems[] = {{L"Explorer", km.explorer.label}, {L"Secondary Panel", km.panel.label}, {L"Run", km.run.label}, {L"Shortcuts", L"Ctrl+K"}, {L"Cycle Theme", L"Ctrl+T"}, {L"Zoom In", L"Ctrl++"}, {L"Zoom Out", L"Ctrl+-"}, {L"Reset Zoom", L"Ctrl+0"}};
             const MItem *items = (gMenuOpen == 0) ? fItems : (gMenuOpen == 1 ? eItems : vItems);
             int cnt = (gMenuOpen == 1) ? 6 : 8;
             int mx = gTopBtns[5 + gMenuOpen].left, my = th + dpx(2);
@@ -6830,6 +7199,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 if (gMenuHover == i) applyInkHalo(itr, t.selBg, dpx(10), 1.35f);
                 gMenuHits.push_back({ir, gMenuOpen * 10 + i});
             }
+            applyNoiseRect(mr, dpx(7));
         }
     }
 
@@ -6905,6 +7275,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             if (gCtxHover == i) applyInkHalo(itr, t.selBg, dpx(10), 1.35f);
             gCtxHits.push_back({ir, items[i].id});
         }
+        applyNoiseRect(mr, dpx(7));
     }
 
     // Instant built-in Open / Save / Open Folder modal (all in-app)
@@ -7074,6 +7445,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         SetTextColor(dc, t.bgEditor); DrawTextW(dc, gPickFolder ? L"Open Folder" : (gPickSave ? L"Save" : L"Open"), -1, &bOpen, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         gPickHits.push_back({bOpen, 1});
         gPickHits.push_back({bCan, 2});
+        applyNoiseRect(gPickRc, dpx(12));
     }
 
     if (gQuickOpen)
@@ -7134,6 +7506,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             SetTextColor(dc, t.muted);
             DrawTextW(dc, L"No matching files", -1, &gQuickListRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
+        applyNoiseRect(gQuickRc, dpx(10));
     }
 
     if (gModal.active)
@@ -7181,6 +7554,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             DrawTextW(dc, lbl, -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             gModalHits.push_back({br, btnIds[i]});
         }
+        applyNoiseRect(gModalRc, dpx(12));
     }
 
     // Flush 1px border when restored, borderless when maximized
@@ -7371,6 +7745,30 @@ static void consoleSelectAll(bool isTerm)
     int lastRow = (gSecInpSrcIdx >= 0) ? gSecInpSrcIdx : std::max(0, (int)lines.size() - 1);
     int lastCol = (gSecInpSrcIdx >= 0) ? (int)gSecInpCopy.size() : (lines.empty() ? 0 : (int)lines.back().size());
     sel.anc = {0, 0}; sel.cur = {lastRow, lastCol}; sel.active = !(sel.anc == sel.cur);
+}
+static void cancelSettingsDrop(HWND h)
+{
+    if (gSetDrop == 1 && gThemePreviewBackup >= 0)
+        applyTheme(h, gThemePreviewBackup, false);
+    gSetDrop = 0; gSetDropHover = -1;
+    gThemeSubGroup = -1; gThemeSubHover = -1;
+    gThemePreviewBackup = -1;
+}
+static void deleteActiveLines()
+{
+    if (ed.isBinary || (ed.flcType != 0 && !gFlcSource)) return;
+    Pos a, b; selRange(a, b);
+    int r0 = hasSel() ? a.row : ed.cur.row;
+    int r1 = hasSel() ? b.row : ed.cur.row;
+    if (hasSel() && b.row > a.row && b.col == 0) r1--;
+    pushUndo();
+    if (r0 == 0 && r1 + 1 >= (int)ed.lines.size()) ed.lines = {L""};
+    else ed.lines.erase(ed.lines.begin() + r0, ed.lines.begin() + r1 + 1);
+    if (ed.lines.empty()) ed.lines.push_back(L"");
+    ed.cur = ed.anc = {std::min(r0, (int)ed.lines.size() - 1), 0};
+    clampPos(ed.cur); ed.anc = ed.cur;
+    ed.dirty = true; gVisValid = false; ed.blockCacheValid = false; gEdVer++;
+    ensureCursorVisible();
 }
 static void commitSettingsEdits()
 {
@@ -7862,6 +8260,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             return 0;
         }
+        cancelSettingsDrop(h);
         commitSettingsEdits();
         gMenuOpen = -1; gSettingsOpen = false; gShortcutsOpen = false;
         if (my < topBarH()) return 0;
@@ -7989,7 +8388,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                     else if (act == 21) { gSecOpen = !gSecOpen; if (gSecOpen && gSecTab == 1) startTerminal(curTerm()); if (!gSecOpen) gSecFocus = 0; gVisValid = false; }
                     else if (act == 22) { if (gRunning) stopRun(); else startRun(); }
                     else if (act == 23) { gShortcutsOpen = true; gSettingsOpen = false; }
-                    else if (act == 24) { applyTheme(h, (gThemeIdx + 1) % 5); saveSettings(); }
+                    else if (act == 24) { applyTheme(h, (gThemeIdx + 1) % kNumThemes); saveSettings(); }
                     else if (act == 25) { gFontPt = std::min(32, gFontPt + 1); rebuildFonts(); gVisValid = false; saveSettings(); }
                     else if (act == 26) { gFontPt = std::max(8, gFontPt - 1); rebuildFonts(); gVisValid = false; saveSettings(); }
                     else if (act == 27) { gFontPt = 11; rebuildFonts(); gVisValid = false; saveSettings(); }
@@ -8035,7 +8434,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (PtInRect(&gTopBtns[1], pt)) { ShowWindow(h, IsZoomed(h) ? SW_RESTORE : SW_MAXIMIZE); return 0; }
             if (PtInRect(&gTopBtns[2], pt)) { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }
             if (gPickOpen || gQuickOpen || gShortcutsOpen) return 0;
-            if (PtInRect(&gTopBtns[3], pt)) { commitSettingsEdits(); gSettingsOpen = !gSettingsOpen; gMenuOpen = -1; InvalidateRect(h, NULL, FALSE); return 0; }
+            if (PtInRect(&gTopBtns[3], pt)) { cancelSettingsDrop(h); commitSettingsEdits(); gSettingsOpen = !gSettingsOpen; gMenuOpen = -1; InvalidateRect(h, NULL, FALSE); return 0; }
             if (PtInRect(&gTopBtns[4], pt)) { if (gRunning) stopRun(); else startRun(); InvalidateRect(h, NULL, FALSE); return 0; }
             for (int i = 0; i < 3; i++)
                 if (PtInRect(&gTopBtns[5 + i], pt)) { gSettingsOpen = false; gMenuOpen = i; gMenuHover = -1; InvalidateRect(h, NULL, FALSE); return 0; }
@@ -8149,8 +8548,61 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (gShortcutsOpen) { gShortcutsOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
         if (gSettingsOpen)
         {
+            if (gSetDrop != 0)
+            {
+                if (gSetDrop == 1 && gThemeSubGroup >= 0 && PtInRect(&gThemeSubRc, pt))
+                {
+                    for (const auto &sh : gThemeSubHits)
+                        if (PtInRect(&sh.first, pt))
+                        {
+                            gThemePreviewBackup = -1; gSetDrop = 0; gSetDropHover = -1;
+                            gThemeSubGroup = -1; gThemeSubHover = -1;
+                            applyTheme(h, sh.second, true);
+                            saveSettings();
+                            InvalidateRect(h, NULL, FALSE);
+                            return 0;
+                        }
+                    return 0;
+                }
+                if (PtInRect(&gSetDropRc, pt))
+                {
+                    for (const auto &dh : gSetDropHits)
+                    {
+                        if (PtInRect(&dh.first, pt))
+                        {
+                            if (gSetDrop == 1)
+                            {
+                                const auto &grp = THEME_GROUPS[dh.second];
+                                if (grp.count > 1)
+                                {
+                                    gThemeSubGroup = dh.second; gThemeSubHover = -1;
+                                    InvalidateRect(h, NULL, FALSE);
+                                    return 0;
+                                }
+                                gThemePreviewBackup = -1; gSetDrop = 0; gSetDropHover = -1;
+                                gThemeSubGroup = -1; gThemeSubHover = -1;
+                                applyTheme(h, grp.ids[0], true);
+                                saveSettings();
+                            }
+                            else
+                            {
+                                gSet.keymap = dh.second;
+                                gSetDrop = 0; gSetDropHover = -1;
+                                saveSettings();
+                            }
+                            InvalidateRect(h, NULL, FALSE);
+                            return 0;
+                        }
+                    }
+                    return 0;
+                }
+                cancelSettingsDrop(h);
+                InvalidateRect(h, NULL, FALSE);
+                return 0;
+            }
             if (!PtInRect(&gSetPanelRc, pt))
             {
+                cancelSettingsDrop(h);
                 commitSettingsEdits();
                 gSettingsOpen = false; InvalidateRect(h, NULL, FALSE); return 0;
             }
@@ -8158,6 +8610,26 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 if (PtInRect(&hit.first, pt))
                 {
+                    if (hit.second == 40 || hit.second == 41)
+                    {
+                        commitSettingsEdits();
+                        int want = (hit.second == 40) ? 1 : 2;
+                        if (gSetDrop == want) cancelSettingsDrop(h);
+                        else
+                        {
+                            cancelSettingsDrop(h);
+                            gSetDrop = want; gSetDropHover = -1;
+                            if (want == 1)
+                            {
+                                gThemePreviewBackup = gThemeIdx;
+                                int cg = themeGroupOf(gThemeIdx);
+                                gThemeSubGroup = (THEME_GROUPS[cg].count > 1) ? cg : -1;
+                                gThemeSubHover = -1;
+                            }
+                        }
+                        InvalidateRect(h, NULL, FALSE);
+                        return 0;
+                    }
                     if (hit.second == 31)
                     {
                         commitSettingsEdits();
@@ -8173,9 +8645,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                     if (hit.second == 12) { if (gFlagsEditing) { gSet.compFlags = gFlagsEditBuf; gFlagsEditing = false; saveSettings(); } if (!gCompEditing) { gCompEditing = true; gCompEditBuf = gSet.compiler; } syncInCursor(4, gCompEditBuf, true); InvalidateRect(h, NULL, FALSE); return 0; }
                     if (hit.second == 32) { if (gCompEditing) { gSet.compiler = gCompEditBuf; gCompilerPath = resolveCompilerPath(gSet.compiler); gCompEditing = false; saveSettings(); } if (!gFlagsEditing) { gFlagsEditing = true; gFlagsEditBuf = gSet.compFlags; } syncInCursor(9, gFlagsEditBuf, true); InvalidateRect(h, NULL, FALSE); return 0; }
                     commitSettingsEdits();
-                    if (hit.second >= 20 && hit.second <= 24) { applyTheme(h, hit.second - 20); }
-                    else if (hit.second == 13) { gSet.wordWrap = !gSet.wordWrap; gVisValid = false; }
-                    else if (hit.second == 14) gSet.haloMode = !gSet.haloMode;
+                    if (hit.second == 13) { gSet.wordWrap = !gSet.wordWrap; gVisValid = false; }
+                    else if (hit.second == 14) { if (!isSynthwaveTheme()) gSet.haloMode = !gSet.haloMode; }
                     else if (hit.second == 15) gSet.haloNoise = !gSet.haloNoise;
                     else if (hit.second == 2) { gFontPt = std::max(8, gFontPt - 1); rebuildFonts(); gVisValid = false; }
                     else if (hit.second == 3) { gFontPt = std::min(32, gFontPt + 1); rebuildFonts(); gVisValid = false; }
@@ -8556,6 +9027,49 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         else if (gSettingsOpen)
         {
+            if (gSetDrop != 0)
+            {
+                int ndh = -1, nvh = -1;
+                if (gSetDrop == 1 && gThemeSubGroup >= 0 && PtInRect(&gThemeSubRc, pt))
+                {
+                    for (size_t i = 0; i < gThemeSubHits.size(); i++)
+                        if (PtInRect(&gThemeSubHits[i].first, pt)) { nvh = (int)i; break; }
+                    if (nvh != gThemeSubHover)
+                    {
+                        gThemeSubHover = nvh;
+                        if (nvh >= 0) applyTheme(h, gThemeSubHits[nvh].second, false);
+                        InvalidateRect(h, NULL, FALSE);
+                    }
+                    return 0;
+                }
+                if (PtInRect(&gSetDropRc, pt))
+                {
+                    for (size_t i = 0; i < gSetDropHits.size(); i++)
+                        if (PtInRect(&gSetDropHits[i].first, pt)) { ndh = (int)i; break; }
+                }
+                if (ndh != gSetDropHover || nvh != gThemeSubHover)
+                {
+                    gSetDropHover = ndh; gThemeSubHover = nvh;
+                    if (gSetDrop == 1 && ndh >= 0 && ndh < kNumThemeGroups)
+                    {
+                        const auto &grp = THEME_GROUPS[ndh];
+                        if (grp.count > 1)
+                        {
+                            gThemeSubGroup = ndh;
+                            int prev = grp.ids[0];
+                            for (int k = 0; k < grp.count; k++) if (grp.ids[k] == gThemePreviewBackup) prev = grp.ids[k];
+                            applyTheme(h, prev, false);
+                        }
+                        else
+                        {
+                            gThemeSubGroup = -1;
+                            applyTheme(h, grp.ids[0], false);
+                        }
+                    }
+                    InvalidateRect(h, NULL, FALSE);
+                }
+                return 0;
+            }
             for (const auto &hit : gSetHits) if (PtInRect(&hit.first, pt)) { nsh = hit.second; break; }
         }
         else if (gSecOpen && PtInRect(&gSecRect, pt) && (PtInRect(&gSecHeadRect, pt) || (gSecTab == 1 && PtInRect(&gTermRailRc, pt))))
@@ -8747,6 +9261,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             { SetCursor(LoadCursorW(NULL, IDC_HAND)); return TRUE; }
             if (gSettingsOpen)
             {
+                if (gSetDrop != 0)
+                {
+                    bool onDrop = PtInRect(&gSetDropRc, pt) || (gSetDrop == 1 && gThemeSubGroup >= 0 && PtInRect(&gThemeSubRc, pt));
+                    SetCursor(LoadCursorW(NULL, onDrop ? IDC_HAND : IDC_ARROW));
+                    return TRUE;
+                }
                 for (const auto &hit : gSetHits)
                 {
                     if (PtInRect(&hit.first, pt))
@@ -8901,13 +9421,27 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     case WM_SYSKEYDOWN:
-        if ((w == VK_UP || w == VK_DOWN) && !gPickOpen && !gQuickOpen && !gSettingsOpen && !gShortcutsOpen &&
-            !gCtxOpen && gMenuOpen < 0 && gExpPromptMode == 0 && !gFindOpen && !gGotoOpen && gSecFocus == 0 && !ed.isBinary)
+    {
+        bool ctrlS = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        bool shiftS = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        const KeymapDef &kmS = KM();
+        if (!gPickOpen && !gQuickOpen && !gSettingsOpen && !gShortcutsOpen &&
+            !gCtxOpen && gMenuOpen < 0 && gExpPromptMode == 0 && !gFindOpen && !gGotoOpen)
         {
-            moveActiveLine(h, w == VK_UP ? -1 : 1);
-            return 0;
+            if (matchCombo(kmS.run, w, ctrlS, shiftS, true) ||
+                matchCombo(kmS.explorer, w, ctrlS, shiftS, true) ||
+                matchCombo(kmS.panel, w, ctrlS, shiftS, true) ||
+                matchCombo(kmS.quickOpen, w, ctrlS, shiftS, true) ||
+                matchCombo(kmS.settings, w, ctrlS, shiftS, true) ||
+                (gSecFocus == 0 && !ed.isBinary && !(ed.flcType != 0 && !gFlcSource) &&
+                 (matchCombo(kmS.moveUp, w, ctrlS, shiftS, true) ||
+                  matchCombo(kmS.moveDn, w, ctrlS, shiftS, true) ||
+                  matchCombo(kmS.dupLine, w, ctrlS, shiftS, true) ||
+                  matchCombo(kmS.delLine, w, ctrlS, shiftS, true))))
+                return WndProc(h, WM_KEYDOWN, w, l);
         }
         return DefWindowProcW(h, m, w, l);
+    }
     case WM_KEYDOWN:
     {
         gModal.swallow = 0;
@@ -9099,11 +9633,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             InvalidateRect(h, NULL, FALSE);
             return 0;
         }
-        if (ctrl && w == 'K') { commitSettingsEdits(); gShortcutsOpen = !gShortcutsOpen; gSettingsOpen = false; gMenuOpen = -1; InvalidateRect(h, NULL, FALSE); return 0; }
+        const KeymapDef &km = KM();
+        if (ctrl && w == 'K' && !shift && !alt) { cancelSettingsDrop(h); commitSettingsEdits(); gShortcutsOpen = !gShortcutsOpen; gSettingsOpen = false; gMenuOpen = -1; InvalidateRect(h, NULL, FALSE); return 0; }
         if (gShortcutsOpen) { if (w == VK_ESCAPE) { gShortcutsOpen = false; InvalidateRect(h, NULL, FALSE); } return 0; }
-        if (ctrl && w == VK_OEM_COMMA) { commitSettingsEdits(); gSettingsOpen = !gSettingsOpen; gShortcutsOpen = false; gMenuOpen = -1; gFindOpen = gReplaceOpen = gGotoOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
+        if (matchCombo(km.settings, w, ctrl, shift, alt) || (ctrl && w == VK_OEM_COMMA && !shift && !alt)) { cancelSettingsDrop(h); commitSettingsEdits(); gSettingsOpen = !gSettingsOpen; gShortcutsOpen = false; gMenuOpen = -1; gFindOpen = gReplaceOpen = gGotoOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
         if (gSettingsOpen)
         {
+            if (gSetDrop != 0)
+            {
+                if (w == VK_ESCAPE) { cancelSettingsDrop(h); InvalidateRect(h, NULL, FALSE); }
+                return 0;
+            }
             if (gCompEditing)
             {
                 bool chg = false;
@@ -9123,27 +9663,27 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (w == VK_ESCAPE) { gSettingsOpen = false; InvalidateRect(h, NULL, FALSE); }
             return 0;
         }
-        // Global app hotkeys work even when OUTPUT or TERMINAL has focus
-        if (ctrl && w == 'R') { if (gRunning) { stopRun(); InvalidateRect(h, NULL, FALSE); } else startRun(); return 0; }
-        if (ctrl && w == 'P') { gExpFocus = false; openQuickSwitch(); InvalidateRect(h, NULL, FALSE); return 0; }
-        if (ctrl && w == 'F') { gExpFocus = false; gSecFocus = 0; gFindOpen = true; gReplaceOpen = false; gFocusReplace = false; gGotoOpen = false; if (hasSel()) { std::wstring s = selectedText(); if (s.find_first_of(L"\r\n") == std::wstring::npos) gFindQuery = s; } syncInCursor(1, gFindQuery, true); InvalidateRect(h, NULL, FALSE); return 0; }
-        if (ctrl && w == 'H') { gExpFocus = false; gSecFocus = 0; gFindOpen = true; gReplaceOpen = true; gGotoOpen = false; if (hasSel()) { std::wstring s = selectedText(); if (s.find_first_of(L"\r\n") == std::wstring::npos) gFindQuery = s; } gFocusReplace = !gFindQuery.empty(); syncInCursor(gFocusReplace ? 10 : 1, gFocusReplace ? gReplaceText : gFindQuery, true); InvalidateRect(h, NULL, FALSE); return 0; }
-        if (ctrl && w == 'G') { gExpFocus = false; gSecFocus = 0; gGotoOpen = true; gFindOpen = false; gReplaceOpen = false; gGotoText.clear(); syncInCursor(2, gGotoText, true); InvalidateRect(h, NULL, FALSE); return 0; }
-        if (ctrl && w == 'J') { gExpFocus = false; gSecOpen = !gSecOpen; if (gSecOpen) { if (gSecTab == 1) startTerminal(curTerm()); gSecFocus = gSecTab + 1; } else gSecFocus = 0; gVisValid = false; InvalidateRect(h, NULL, FALSE); return 0; }
-        if (ctrl && w == 'O') { gExpFocus = false; if (shift) openFolderDialog(); else openFileDialog(); return 0; }
-        if (ctrl && (w == 'E' || w == 'B'))
+        // Global app hotkeys follow active Keymap (default: CatPP) even when OUTPUT or TERMINAL has focus
+        if (matchCombo(km.run, w, ctrl, shift, alt)) { if (gRunning) { stopRun(); InvalidateRect(h, NULL, FALSE); } else startRun(); return 0; }
+        if (matchCombo(km.quickOpen, w, ctrl, shift, alt)) { gExpFocus = false; openQuickSwitch(); InvalidateRect(h, NULL, FALSE); return 0; }
+        if (matchCombo(km.find, w, ctrl, shift, alt)) { gExpFocus = false; gSecFocus = 0; gFindOpen = true; gReplaceOpen = false; gFocusReplace = false; gGotoOpen = false; if (hasSel()) { std::wstring s = selectedText(); if (s.find_first_of(L"\r\n") == std::wstring::npos) gFindQuery = s; } syncInCursor(1, gFindQuery, true); InvalidateRect(h, NULL, FALSE); return 0; }
+        if (matchCombo(km.replace, w, ctrl, shift, alt)) { gExpFocus = false; gSecFocus = 0; gFindOpen = true; gReplaceOpen = true; gGotoOpen = false; if (hasSel()) { std::wstring s = selectedText(); if (s.find_first_of(L"\r\n") == std::wstring::npos) gFindQuery = s; } gFocusReplace = !gFindQuery.empty(); syncInCursor(gFocusReplace ? 10 : 1, gFocusReplace ? gReplaceText : gFindQuery, true); InvalidateRect(h, NULL, FALSE); return 0; }
+        if (matchCombo(km.gotoLine, w, ctrl, shift, alt)) { gExpFocus = false; gSecFocus = 0; gGotoOpen = true; gFindOpen = false; gReplaceOpen = false; gGotoText.clear(); syncInCursor(2, gGotoText, true); InvalidateRect(h, NULL, FALSE); return 0; }
+        if (matchCombo(km.panel, w, ctrl, shift, alt) || (ctrl && w == VK_OEM_3 && !shift && !alt)) { gExpFocus = false; gSecOpen = !gSecOpen; if (gSecOpen) { if (gSecTab == 1) startTerminal(curTerm()); gSecFocus = gSecTab + 1; } else gSecFocus = 0; gVisValid = false; InvalidateRect(h, NULL, FALSE); return 0; }
+        if (ctrl && w == 'O' && !alt) { gExpFocus = false; if (shift) openFolderDialog(); else openFileDialog(); return 0; }
+        if (ctrl && w == 'E' && shift && !alt)
         {
-            if (w == 'E' && shift)
-            {
-                std::wstring target = (gExpOpen && gExpFocus && gExpSelIdx >= 0 && gExpSelIdx < (int)gExpFlat.size()) ? gExpFlat[gExpSelIdx].path : (!ed.path.empty() ? ed.path : gExpRoot);
-                if (!target.empty()) revealInExplorer(target);
-                return 0;
-            }
+            std::wstring target = (gExpOpen && gExpFocus && gExpSelIdx >= 0 && gExpSelIdx < (int)gExpFlat.size()) ? gExpFlat[gExpSelIdx].path : (!ed.path.empty() ? ed.path : gExpRoot);
+            if (!target.empty()) revealInExplorer(target);
+            return 0;
+        }
+        if (matchCombo(km.explorer, w, ctrl, shift, alt) || (gSet.keymap == KM_CATPP && ctrl && w == 'B' && !shift && !alt))
+        {
             if (gExpRoot.empty()) openFolderDialog(); else { gExpOpen = !gExpOpen; if (!gExpOpen) gExpFocus = false; }
             InvalidateRect(h, NULL, FALSE); return 0;
         }
-        if (ctrl && w == 'S') { saveFile(shift); return 0; }
-        if (ctrl && w == 'N')
+        if (ctrl && w == 'S' && !alt) { saveFile(shift); return 0; }
+        if (ctrl && w == 'N' && !alt)
         {
             if (shift && !gExpRoot.empty())
             {
@@ -9158,7 +9698,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             gExpFocus = false; gSecFocus = 0; newEmptyBuffer(); InvalidateRect(h, NULL, FALSE); return 0;
         }
-        if (ctrl && w == 'T') { applyTheme(h, (gThemeIdx + 1) % 5); saveSettings(); InvalidateRect(h, NULL, FALSE); return 0; }
+        if (ctrl && w == 'T' && !shift && !alt) { applyTheme(h, (gThemeIdx + 1) % kNumThemes); saveSettings(); InvalidateRect(h, NULL, FALSE); return 0; }
         if (gSecFocus == 1 || gSecFocus == 2)
         {
             bool isTerm = (gSecFocus == 2);
@@ -9298,11 +9838,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (w == VK_ESCAPE) { ed.acOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
             if (w == VK_TAB || w == VK_RETURN) { acceptSnippet(); ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0; }
         }
-        if (alt && (w == VK_UP || w == VK_DOWN))
-        {
-            moveActiveLine(h, w == VK_UP ? -1 : 1);
-            return 0;
-        }
+        if (matchCombo(km.moveUp, w, ctrl, shift, alt)) { moveActiveLine(h, -1); return 0; }
+        if (matchCombo(km.moveDn, w, ctrl, shift, alt)) { moveActiveLine(h, 1); return 0; }
+        if (matchCombo(km.dupLine, w, ctrl, shift, alt)) { if (ed.isBinary || (ed.flcType != 0 && !gFlcSource)) return 0; pushUndo(); ed.lines.insert(ed.lines.begin() + ed.cur.row + 1, ed.lines[ed.cur.row]); ed.cur.row++; ed.anc = ed.cur; ed.dirty = true; gVisValid = false; ed.blockCacheValid = false; gEdVer++; ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0; }
+        if (matchCombo(km.delLine, w, ctrl, shift, alt)) { deleteActiveLines(); InvalidateRect(h, NULL, FALSE); return 0; }
+        if (matchCombo(km.comment, w, ctrl, shift, alt)) { toggleComment(); InvalidateRect(h, NULL, FALSE); return 0; }
         if (ctrl)
         {
             if (w == 'A') { if (!ed.isBinary) { ed.anc = {0, 0}; ed.cur = {(int)ed.lines.size() - 1, (int)ed.lines.back().size()}; InvalidateRect(h, NULL, FALSE); } return 0; }
@@ -9329,8 +9869,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (w == VK_OEM_PLUS || w == VK_ADD) { gFontPt = std::min(32, gFontPt + 1); rebuildFonts(); gVisValid = false; saveSettings(); InvalidateRect(h, NULL, FALSE); return 0; }
             if (w == VK_OEM_MINUS || w == VK_SUBTRACT) { gFontPt = std::max(8, gFontPt - 1); rebuildFonts(); gVisValid = false; saveSettings(); InvalidateRect(h, NULL, FALSE); return 0; }
             if (w == '0') { gFontPt = 11; rebuildFonts(); gVisValid = false; saveSettings(); InvalidateRect(h, NULL, FALSE); return 0; }
-            if (w == 'D') { if (ed.isBinary) return 0; pushUndo(); ed.lines.insert(ed.lines.begin() + ed.cur.row + 1, ed.lines[ed.cur.row]); ed.cur.row++; ed.anc = ed.cur; ed.dirty = true; gVisValid = false; ed.blockCacheValid = false; gEdVer++; ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0; }
-            if (w == VK_OEM_2) { toggleComment(); InvalidateRect(h, NULL, FALSE); return 0; }
             if (w == VK_LEFT)
             {
                 if (ed.isBinary) return 0;
