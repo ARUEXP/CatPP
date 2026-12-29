@@ -7,7 +7,7 @@ rem  CatPP build script
 rem
 rem    build.bat         compile main.cpp -> release\CatPP.exe
 rem    build.bat res     rebuild app.o only (windres from app.rc)
-rem    build.bat release build release\CatPP.exe and stage ftlc.exe + LICENSE
+rem    build.bat release build release\CatPP.exe and stage LICENSE
 rem
 rem  Compiler path is read from gpp_path.txt, then
 rem  CatPP_gpp_path.txt, then defaults to C:\msys64\mingw64\bin
@@ -40,7 +40,7 @@ if not exist "app.o" (
 if not exist "release" mkdir "release"
 
 echo [build] compiling %SRC% -^> %OUT% ...
-"%GPP%" -std=c++17 -O3 -ffunction-sections -fdata-sections -municode -mwindows -static -static-libgcc -static-libstdc++ -Wl,--gc-sections,-s %SRC% app.o -lgdiplus -lwinmm -ldwmapi -lole32 -luuid -o "%OUT%.new"
+"%GPP%" -std=c++17 -O3 -ffunction-sections -fdata-sections -municode -mwindows -static -static-libgcc -static-libstdc++ -Wl,--gc-sections,-s %SRC% app.o -lgdiplus -lwinmm -ldwmapi -limm32 -o "%OUT%.new"
 if errorlevel 1 (
   echo [build] compile FAILED
   if exist "%OUT%.new" del /q "%OUT%.new" >nul 2>&1
@@ -72,7 +72,6 @@ exit /b 0
 :release
 call "%~f0" || exit /b 1
 if not exist "release" mkdir "release"
-if exist "ftlc.exe" copy /y "ftlc.exe" "release\ftlc.exe" >nul || exit /b 1
 if exist "LICENSE" copy /y "LICENSE" "release\LICENSE" >nul || exit /b 1
 echo [build] staged portable release\
 exit /b 0
