@@ -65,6 +65,10 @@ rem 1. Create target folder and copy only new or changed files
 if not exist "%DST%" mkdir "%DST%" >nul 2>&1
 set "SELF_NAME=%~nx0"
 for /f "delims=" %%F in ('dir /b /s /a-d "%CATPP_SRC%" 2^>nul') do call :copy_one "%%F"
+if exist "%DST%\ftlc.exe" (
+    del /f /q "%DST%\ftlc.exe" >nul 2>&1
+    if not exist "%DST%\ftlc.exe" echo   [clean]   removed obsolete ftlc.exe
+)
 
 if "%CATPP_SKIP_INTEGRATION%"=="1" (
     echo.
@@ -425,5 +429,5 @@ exit /b %errorlevel%
 if not defined PS_EXE exit /b 0
 set "ADD_DIR=%~1"
 set "DO_PRE=%~2"
-%PS_EXE% -NoProfile -Command "$d=$env:ADD_DIR.TrimEnd('\'); $pre=($env:DO_PRE -eq '1' -and $d -like 'C:\msys64\*'); $sc='Machine'; try { $c=[Environment]::GetEnvironmentVariable('Path',$sc) } catch { $sc='User'; $c=[Environment]::GetEnvironmentVariable('Path',$sc) }; $p=@($c -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }); $has=[bool]($p | Where-Object { [string]::Equals($_.TrimEnd('\'),$d,'OrdinalIgnoreCase') }); if($has -and (!$pre -or [string]::Equals($p[0].TrimEnd('\'),$d,'OrdinalIgnoreCase'))){ exit 0 }; if($has){ $p=@($p | Where-Object { ![string]::Equals($_.TrimEnd('\'),$d,'OrdinalIgnoreCase') }) }; $np=if($pre){ @($d)+$p }else{ $p+@($d) }; try { [Environment]::SetEnvironmentVariable('Path',($np -join ';'),$sc); Write-Host ('  [path]    Added '+$d+' to '+$sc+' PATH') } catch { Write-Host ('  [warn]    Could not update '+$sc+' PATH') }"
+%PS_EXE% -NoProfile -Command "$d=$env:ADD_DIR.TrimEnd('\'); $pre=($env:DO_PRE -eq '1' -and $d -like 'C:\msys64\*'); foreach($sc in @('Machine','User')){ $c=[Environment]::GetEnvironmentVariable('Path',$sc); $p=@($c -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }); $has=[bool]($p | Where-Object { [string]::Equals($_.TrimEnd('\'),$d,'OrdinalIgnoreCase') }); if($has -and (!$pre -or [string]::Equals($p[0].TrimEnd('\'),$d,'OrdinalIgnoreCase'))){ exit 0 }; if($has){ $p=@($p | Where-Object { ![string]::Equals($_.TrimEnd('\'),$d,'OrdinalIgnoreCase') }) }; $np=if($pre){ @($d)+$p }else{ $p+@($d) }; try { [Environment]::SetEnvironmentVariable('Path',($np -join ';'),$sc); Write-Host ('  [path]    Added '+$d+' to '+$sc+' PATH'); exit 0 } catch { if($sc -eq 'User'){ Write-Host ('  [warn]    Could not update '+$sc+' PATH') } } }"
 exit /b 0

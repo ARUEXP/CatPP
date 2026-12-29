@@ -1,4 +1,4 @@
-# CatPP `v2.1`
+# CatPP `v2.2`
 
 A fast, lightweight, single-canvas C++ code editor and runner for Windows. Built from scratch in C++17 using pure Win32 and GDI/GDI+ — zero Electron, zero RichEdit, zero child window chrome overhead.
 
@@ -13,8 +13,8 @@ A fast, lightweight, single-canvas C++ code editor and runner for Windows. Built
 
 Grab the latest portable release from [Releases](https://github.com/ARUEXP/CatPP/releases/latest):
 
-- **Portable:** Extract `CatPP-v2.1-portable.zip` and run `CatPP.exe`.
-- **Install / Update:** Run `install.bat` from the extracted folder (requests admin) to copy only new/changed files (byte-exact `fc /b`) into `C:\Program Files\CatPP`, create Start Menu and taskbar-pin shortcuts, update RustyFiles `dock-pins.json` when seeded, and verify **MinGW-w64** & **CMake** (installing or repairing them via MSYS2 `pacman` / `winget` if missing, missing files, or corrupted).
+- **Portable:** Extract `CatPP-v2.2-portable.zip` and run `CatPP.exe`.
+- **Install / Update:** Run `install.bat` from the extracted folder (requests admin) to copy only new/changed files (byte-exact `fc /b`) into `C:\Program Files\CatPP`, remove obsolete `ftlc.exe` if present, create Start Menu and taskbar-pin shortcuts, update RustyFiles `dock-pins.json` when seeded, and verify **MinGW-w64** & **CMake** (installing or repairing them via MSYS2 `pacman` / `winget` if missing, missing files, or corrupted). Falls back to User `PATH` when run without admin rights.
 
 ## Features
 
@@ -26,18 +26,19 @@ Grab the latest portable release from [Releases](https://github.com/ARUEXP/CatPP
   - C / C++ / GLSL / HLSL, Python (`.py`), Batch (`.bat`, `.cmd`), PowerShell (`.ps1`), and Markdown (`.md`).
   - Inline image preview for `.ico`, `.png`, `.jpg`/`.jpeg`, `.bmp`, and `.gif`.
   - Fast guard for binary files and large files (`> 8 MB`).
-- **Flowcharts (`.flc1`, `.flc2`, `.flc3`):** Built-in themed `Canvas | Source` viewer with auto-fit zoom, drag-to-pan, and wheel zoom — `.flc1` (process flow), `.flc2` (mind map), and `.flc3` (decision flowchart). Works with Halo Glow.
+- **Flowcharts (`.flc1`, `.flc2`, `.flc3`):** Built-in themed `Canvas | Source` viewer with auto-fit zoom, drag-to-pan, and wheel zoom — `.flc1` (process flow, chained `A -> B -> C` edges, DFS cycle-safe back-edge routing), `.flc2` (mind map), and `.flc3` (decision flowchart). Works with Halo Glow.
 - **Instant File/Folder Picker & Explorer:**
   - Built-in monochrome **Open File** (`Ctrl+O`) / **Open Folder** (`Ctrl+Shift+O`) / **Save File** (`Ctrl+Shift+S`) modal with full quick-jump folder names (`Home`, `Documents`, `Downloads`, `Desktop`, drives), clickable Explorer-style breadcrumb `Path` bar (pointer cursor on hover, immediate blinking caret on edit), and an in-app Save File name field with overwrite confirmation.
   - Single-click selects a file or subfolder (Save File fills the file name); double-click or **Open** opens a file / enters a folder, and **Open Folder** opens the current or selected directory; entering a folder leaves no row pre-selected (clicking empty list space clears the selection).
   - Monochrome file-type icons, smooth sliding hover pills, drag-to-dock left/right, right-click context menus (editor & Explorer), drive-root (`C:\`) support, and crisp round-cap header icons for **New File**, **New Folder**, and **Find Files**.
   - Clicking outside the inline **New file** / **New folder** / **Rename** input cancels it.
+  - Recursive deletion for files and non-empty folders via `SHFileOperationW`, respecting Windows policy (`NoRecycleFiles`), fixed-drive checks, per-volume `BitBucket\Volume\{GUID}\NukeOnDelete`, and RustyFiles `delete_to_bin` (`Del` obeys the current setting; `Shift+Del` forces permanent delete). Rename handles case-only renames, remaps cached/MRU buffers and file language, and shows an error modal on failure.
 - **Fast, Lean & Hardened:**
-  - Editor surface caching, caret-only dirty-rect idle repaints (`0.00%–3.13%` CPU with Halo Glow + smooth breathing caret), stock `DC_BRUSH`/`DC_PEN` rendering, fixed-point integer halo upsampling, and `-O3` dead-section stripping (`~1.6 MB` standalone binary after removing unused embedded assets and dead code).
-  - Zero-warning build under `-Wall -Wextra -Wshadow -Wformat=2 -Werror`, race-free compile/run thread tracking, atomic sibling-temp saves + Save As language refresh, streaming crash recovery under `%LOCALAPPDATA%\CatPP\recovery` (restores silently with `Recovered` title indicator), in-app confirm/alert modals (dirty close, overwrite, invalid name, delete), surrogate-pair-safe Unicode editing, UTF-8 with ANSI (`CP_ACP`) fallback, global hotkeys active even when `OUTPUT`/`TERMINAL` has focus, and `WM_DPICHANGED` / `WM_CAPTURECHANGED` / focus-caret handling.
-- **Compiler & Secondary Panel (`OUTPUT` + `TERMINAL`):**
-  - `Ctrl+R` or `▶` compiles and runs with MinGW `g++.exe` (auto-detected next to `CatPP.exe`, on `PATH`, or in MSYS2/MinGW64 standard locations; override in `Settings -> Compiler`, relative paths supported). The compiler's directory is prepended to child `PATH` so both `g++` and compiled executables find MinGW DLLs automatically.
-  - Live `TERMINAL` tab (`pwsh.exe` → `powershell.exe` → `%ComSpec%`), interactive stdin, resizable, and drag-to-dock to Bottom, Top, Left, or Right.
+  - Editor surface caching, caret-only dirty-rect idle repaints (`0.00%–3.13%` CPU with Halo Glow + smooth breathing caret), stock `DC_BRUSH`/`DC_PEN` rendering, fixed-point integer halo upsampling, linear `O(N)` batched paste/insert, and `-O3` dead-section stripping (`~1.75 MB` standalone binary).
+  - Zero-warning build under `-Wall -Wextra -Wunused -Wshadow -Wformat=2 -Werror`, Job Object process-tree cleanup on Stop, `SW_SHOWNORMAL` for compiled GUI executables (OpenGL/GLFW/SDL), coalesced pipe wakeups, multi-file async crash recovery under `%LOCALAPPDATA%\CatPP\recovery` (keeps remaining dirty slots when saving/discarding one file, restores silently with `Recovered` title indicator), in-app confirm/alert modals (full `WM_NCHITTEST` / `MA_ACTIVATE` support), unified input editing (`Ctrl+A/C/X/V`, selection, caret) across all text inputs, surrogate-pair-safe Unicode editing, UTF-8 with ANSI (`CP_ACP`) fallback, global hotkeys active even when `OUTPUT`/`TERMINAL` has focus, and `WM_DPICHANGED` / `WM_CAPTURECHANGED` / `WM_SYSKEYDOWN` (`Alt+Up/Down`) handling.
+- **Compiler, CMake & Secondary Panel (`OUTPUT` + `TERMINAL`):**
+  - `Ctrl+R` or `▶` auto-saves all dirty buffers and builds/runs **CMake** projects (discovers `CMakeLists.txt` up to 10 parent directories, requires `add_executable` or `project(`, prefers `Ninja`, reuses existing `build\CMakeCache.txt` generator) or compiles single files with MinGW `g++.exe` (auto-detected next to `CatPP.exe`, on `PATH`, or in MSYS2/MinGW64 locations; override compiler path and `Compiler flags` in **Settings**, default `-std=c++17 -O2`, relative paths supported). Clickable GCC/MinGW diagnostic lines in `OUTPUT` jump straight to the failing file and line (resolving Ninja `../` paths against `build\`).
+  - Live `TERMINAL` tab (`pwsh.exe` → `powershell.exe` → `%ComSpec%`), interactive stdin (separated cleanly from stdout), resizable, and drag-to-dock to Bottom, Top, Left, or Right.
 
 ## Keyboard Shortcuts
 
@@ -56,12 +57,16 @@ Press `Ctrl+K` inside CatPP to view the built-in shortcuts modal.
 | `Ctrl + K` | Open Shortcuts modal |
 | `Ctrl + T` | Cycle theme (`AMOLED` → `One Dark` → `Dark Modern` → `Halo`) |
 | `Ctrl + F` / `F3` | Find / Next match |
+| `Ctrl + H` | Find & Replace (`Tab` switches fields, 1-step Undo) |
+| `Ctrl + P` | Quick Switch (MRU & project files) |
 | `Ctrl + G` | Go to line |
-| `Ctrl + /` | Toggle comment (`//`, `#`, or `::`) |
+| `Ctrl + /` | Toggle comment (single or multi-line; `//`, `#`, or `::`) |
 | `Ctrl + D` | Duplicate line |
 | `Alt + Up / Down` | Move line up / down |
-| `Ctrl + Z` / `Ctrl + Y` | Undo / Redo |
-| `Ctrl + +` / `-` / `0` | Zoom in / out / reset |
+| `Tab` / `Shift + Tab` | Indent / unindent (single or multi-line) |
+| `Ctrl + Z` / `Ctrl + Shift + Z` / `Ctrl + Y` | Undo / Redo |
+| `Del` / `Shift + Del` (Explorer) | Delete (respects Recycle Bin setting) / Permanent delete |
+| `Ctrl + +` / `-` / `0` (or `Ctrl + Wheel`) | Zoom in / out / reset |
 
 Settings are persisted to `%LOCALAPPDATA%\CatPP\v2_settings.ini`.
 
