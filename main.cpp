@@ -239,6 +239,7 @@ static std::wstring findCompiler()
 static HWND hMain = NULL;
 static int gDpi = 96;
 static inline int dpx(int px) { return MulDiv(px, gDpi, 96); }
+static inline float dpxf(float px) { return px * (gDpi / 96.0f); }
 static int gFontPt = 11;
 struct Settings
 {
@@ -1320,31 +1321,38 @@ static std::wstring expTargetDir()
     }
     return gExpRoot;
 }
-static std::wstring expRelLabel(const std::wstring &dir)
-{
-    if (dir.empty()) return L"";
-    std::wstring d = normDir(dir);
-    if (!gExpRoot.empty() && _wcsicmp(d.c_str(), gExpRoot.c_str()) == 0)
-        return expDisplayName(d);
-    if (!gExpRoot.empty() && d.size() > gExpRoot.size() + 1 &&
-        _wcsnicmp(d.c_str(), gExpRoot.c_str(), gExpRoot.size()) == 0 &&
-        (d[gExpRoot.size()] == L'\\' || d[gExpRoot.size()] == L'/'))
-        return d.substr(gExpRoot.size() + 1);
-    return expDisplayName(d);
-}
+static int expListTop();
 static void syncInCursor(int owner, const std::wstring &buf, bool toEnd);
 static void startExpCreatePrompt(int mode)
 {
     gExpPromptMode = mode;
     gExpPromptParent = expTargetDir();
     gExpPromptBuf.clear();
+    int pIdx = -1;
     if (!gExpPromptParent.empty())
     {
         bool needOpen = false;
-        for (const auto &en : gExpFlat)
-            if (en.dir && _wcsicmp(en.path.c_str(), gExpPromptParent.c_str()) == 0 && !en.open)
-            { needOpen = true; break; }
-        if (needOpen) refreshExpKeepOpen(gExpPromptParent);
+        for (size_t i = 0; i < gExpFlat.size(); i++)
+        {
+            const auto &en = gExpFlat[i];
+            if (en.dir && _wcsicmp(en.path.c_str(), gExpPromptParent.c_str()) == 0)
+            { pIdx = (int)i; if (!en.open) needOpen = true; break; }
+        }
+        if (needOpen)
+        {
+            refreshExpKeepOpen(gExpPromptParent);
+            pIdx = expFindIdxByKey(gExpFlat, expKey(gExpPromptParent));
+        }
+    }
+    if (pIdx >= 0 && hMain)
+    {
+        int ghostRow = pIdx + 1;
+        int vis = std::max(1, (int)((gExpRect.bottom - expListTop()) / std::max(1, dpx(24))));
+        if (ghostRow < gExpScroll || ghostRow >= gExpScroll + vis)
+        {
+            gExpScroll = std::max(0, ghostRow - vis / 2);
+            gExpScrollAnim = (double)gExpScroll;
+        }
     }
     syncInCursor(3, gExpPromptBuf, true);
 }
@@ -2079,21 +2087,37 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
     COLORREF cDim  = bright ? selMutedCol() : t.muted;
     std::unique_ptr<Graphics> ownedG;
     Graphics *gp = optG;
-    if (!gp) { ownedG.reset(new Graphics(dc)); ownedG->SetSmoothingMode(SmoothingModeAntiAlias); gp = ownedG.get(); }
+    if (!gp) { ownedG.reset(new Graphics(dc)); gp = ownedG.get(); }
     Graphics &g = *gp;
-    float fx = (float)x, fy = (float)y, s = (float)sz;
-    Pen pMain(Color(255, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)), 1.25f);
-    Pen pDim(Color(255, GetRValue(cDim), GetGValue(cDim), GetBValue(cDim)), 1.15f);
+    SmoothingMode prevSm = g.GetSmoothingMode();
+    int lw = std::max(1, (int)lroundf(dpxf(1.0f)));
+    Color colMain(255, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain));
+    Color colDim(255, GetRValue(cDim), GetGValue(cDim), GetBValue(cDim));
+    Pen pMain(colMain, (float)lw);
+    Pen pDim(colDim, (float)lw);
+    pMain.SetLineJoin(LineJoinMiter); pDim.SetLineJoin(LineJoinMiter);
+    auto snap = [&](float f) { return x + (int)lroundf(sz * f); };
+    auto snapy = [&](float f) { return y + (int)lroundf(sz * f); };
+    auto setCrisp = [&]() { g.SetSmoothingMode(SmoothingModeNone); };
+    auto setAA = [&]() { g.SetSmoothingMode(SmoothingModeAntiAlias); };
     if (isDir)
     {
-        SolidBrush bSoft(Color(isOpen ? 46 : 24, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)));
-        PointF tab[6] = {{fx + s * 0.08f, fy + s * 0.22f}, {fx + s * 0.42f, fy + s * 0.22f},
-                         {fx + s * 0.52f, fy + s * 0.34f}, {fx + s * 0.92f, fy + s * 0.34f},
-                         {fx + s * 0.92f, fy + s * 0.84f}, {fx + s * 0.08f, fy + s * 0.84f}};
+        int x0 = snap(0.06f), x1 = snap(0.94f), xt0 = snap(0.40f), xt1 = snap(0.52f);
+        int y0 = snapy(0.20f), y1 = snapy(0.32f), y2 = snapy(0.84f);
+        Point tab[6] = {{x0, y0}, {xt0, y0}, {xt1, y1}, {x1, y1}, {x1, y2}, {x0, y2}};
+        SolidBrush bSoft(Color(isOpen ? 46 : 22, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)));
+        setCrisp();
         g.FillPolygon(&bSoft, tab, 6);
-        g.DrawPolygon(&pMain, tab, 6);
-        if (isOpen)
-            g.DrawLine(&pMain, fx + s * 0.10f, fy + s * 0.50f, fx + s * 0.90f, fy + s * 0.50f);
+        setAA();
+        g.DrawLine(&pMain, xt0, y0, xt1, y1);
+        setCrisp();
+        g.DrawLine(&pMain, x0, y0, xt0, y0);
+        g.DrawLine(&pMain, xt1, y1, x1, y1);
+        g.DrawLine(&pMain, x1, y1, x1, y2);
+        g.DrawLine(&pMain, x1, y2, x0, y2);
+        g.DrawLine(&pMain, x0, y2, x0, y0);
+        if (isOpen) g.DrawLine(&pMain, x0, snapy(0.50f), x1, snapy(0.50f));
+        g.SetSmoothingMode(prevSm);
         return;
     }
     static std::wstring nm, ext;
@@ -2102,12 +2126,17 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
     if (dot == std::wstring::npos || dot == 0) ext.clear();
     else ext.assign(nm, dot + 1);
     auto drawDoc = [&](Pen &pen) {
-        PointF doc[5] = {{fx + s * 0.18f, fy + s * 0.10f}, {fx + s * 0.62f, fy + s * 0.10f},
-                         {fx + s * 0.84f, fy + s * 0.32f}, {fx + s * 0.84f, fy + s * 0.90f},
-                         {fx + s * 0.18f, fy + s * 0.90f}};
-        g.DrawPolygon(&pen, doc, 5);
-        g.DrawLine(&pen, fx + s * 0.62f, fy + s * 0.10f, fx + s * 0.62f, fy + s * 0.32f);
-        g.DrawLine(&pen, fx + s * 0.62f, fy + s * 0.32f, fx + s * 0.84f, fy + s * 0.32f);
+        int x0 = snap(0.18f), x1 = snap(0.62f), x2 = snap(0.84f);
+        int y0 = snapy(0.08f), y1 = snapy(0.30f), y2 = snapy(0.92f);
+        setCrisp();
+        g.DrawLine(&pen, x0, y0, x1, y0);
+        g.DrawLine(&pen, x2, y1, x2, y2);
+        g.DrawLine(&pen, x2, y2, x0, y2);
+        g.DrawLine(&pen, x0, y2, x0, y0);
+        g.DrawLine(&pen, x1, y0, x1, y1);
+        g.DrawLine(&pen, x1, y1, x2, y1);
+        setAA();
+        g.DrawLine(&pen, x1, y0, x2, y1);
     };
     auto drawTag = [&](const wchar_t *txt, COLORREF col) {
         SelectObject(dc, gFontTiny);
@@ -2116,51 +2145,148 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
         DrawTextW(dc, txt, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, gFontUI);
     };
+    // CMake files: iconic 3-facet CMake triangle (checked before .json/.txt/.in fallbacks)
+    bool isCmakeFile = (ext == L"cmake" || nm == L"cmakelists.txt" || nm == L"cmakecache.txt" ||
+                        nm == L"cmakepresets.json" || nm == L"cmakeuserpresets.json" ||
+                        (nm.size() > 9 && nm.compare(nm.size() - 9, 9, L".cmake.in") == 0));
+    if (isCmakeFile)
+    {
+        float tx = x + sz * 0.50f, ty = y + sz * 0.12f;
+        float lx = x + sz * 0.10f, rx = x + sz * 0.90f, by = y + sz * 0.88f;
+        float mx = x + sz * 0.52f, my = y + sz * 0.62f;
+        float blx = x + sz * 0.34f, bly = y + sz * 0.72f;
+        PointF leftF[3] = {{tx, ty}, {lx, by}, {mx, my}};
+        PointF rightF[3] = {{tx, ty}, {mx, my}, {rx, by}};
+        SolidBrush b1(Color(52, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)));
+        SolidBrush b2(Color(24, GetRValue(cDim), GetGValue(cDim), GetBValue(cDim)));
+        setAA();
+        g.FillPolygon(&b1, leftF, 3);
+        g.FillPolygon(&b2, rightF, 3);
+        PointF tri[3] = {{tx, ty}, {rx, by}, {lx, by}};
+        g.DrawPolygon(&pMain, tri, 3);
+        g.DrawLine(&pMain, tx, ty, mx, my);
+        g.DrawLine(&pMain, mx, my, rx, by);
+        g.DrawLine(&pMain, blx, bly, lx, by);
+        g.DrawLine(&pMain, blx, bly, mx, my);
+        g.SetSmoothingMode(prevSm);
+        return;
+    }
+    // GLFW files: crisp window frame with titlebar + viewport corner cross
+    if (nm.find(L"glfw") != std::wstring::npos)
+    {
+        int x0 = snap(0.08f), x1 = snap(0.92f), y0 = snapy(0.16f), y1 = snapy(0.84f), yt = snapy(0.36f);
+        SolidBrush tb(Color(55, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)));
+        setCrisp();
+        g.FillRectangle(&tb, x0, y0, x1 - x0, yt - y0);
+        g.DrawRectangle(&pMain, x0, y0, x1 - x0, y1 - y0);
+        g.DrawLine(&pMain, x0, yt, x1, yt);
+        // Inner 2x2 viewport frame marking GLFW graphics context
+        int vx = snap(0.50f), vy = snapy(0.60f), vr = std::max(2, (int)lroundf(sz * 0.14f));
+        g.DrawLine(&pDim, vx - vr, vy, vx + vr, vy);
+        g.DrawLine(&pDim, vx, vy - vr, vx, vy + vr);
+        g.SetSmoothingMode(prevSm);
+        return;
+    }
+    // GLAD / KHR loader files: crisp diamond node with cardinal spokes
+    if (nm.find(L"glad") != std::wstring::npos || nm.find(L"khrplatform") != std::wstring::npos)
+    {
+        float cx = x + sz * 0.50f, cy = y + sz * 0.50f, r = sz * 0.36f;
+        PointF dm[4] = {{cx, cy - r}, {cx + r, cy}, {cx, cy + r}, {cx - r, cy}};
+        SolidBrush bSoft(Color(34, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)));
+        SolidBrush bDot(colMain);
+        setAA();
+        g.FillPolygon(&bSoft, dm, 4);
+        g.DrawPolygon(&pMain, dm, 4);
+        float dr = std::max(1.5f, sz * 0.11f);
+        g.FillEllipse(&bDot, cx - dr, cy - dr, dr * 2.0f, dr * 2.0f);
+        g.SetSmoothingMode(prevSm);
+        return;
+    }
+    // OpenGL & Shader files: crisp isometric 3D cube
+    bool isGlFile = (nm.find(L"opengl") != std::wstring::npos || nm == L"gl.h" || nm == L"glext.h" ||
+                     nm == L"glu.h" || nm.find(L"glew") != std::wstring::npos ||
+                     ext == L"glsl" || ext == L"hlsl" || ext == L"vert" || ext == L"frag" ||
+                     ext == L"geom" || ext == L"comp" || ext == L"tesc" || ext == L"tese" || ext == L"spv");
+    if (isGlFile)
+    {
+        float cx = x + sz * 0.50f, cy = y + sz * 0.50f, r = sz * 0.40f;
+        float dx = r * 0.866f, dy = r * 0.50f;
+        PointF hex[6] = {{cx, cy - r}, {cx + dx, cy - dy}, {cx + dx, cy + dy},
+                         {cx, cy + r}, {cx - dx, cy + dy}, {cx - dx, cy - dy}};
+        PointF topF[4] = {{cx, cy - r}, {cx + dx, cy - dy}, {cx, cy}, {cx - dx, cy - dy}};
+        SolidBrush bTop(Color(44, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)));
+        setAA();
+        g.FillPolygon(&bTop, topF, 4);
+        g.DrawPolygon(&pMain, hex, 6);
+        g.DrawLine(&pMain, cx - dx, cy - dy, cx, cy);
+        g.DrawLine(&pMain, cx + dx, cy - dy, cx, cy);
+        setCrisp();
+        g.DrawLine(&pMain, (int)lroundf(cx), (int)lroundf(cy), (int)lroundf(cx), (int)lroundf(cy + r));
+        g.SetSmoothingMode(prevSm);
+        return;
+    }
     if (ext == L"flc1" || ext == L"flc2" || ext == L"flc3")
     {
-        g.DrawRectangle(&pMain, fx + s * 0.12f, fy + s * 0.14f, s * 0.34f, s * 0.24f);
-        g.DrawEllipse(&pMain, fx + s * 0.56f, fy + s * 0.62f, s * 0.30f, s * 0.24f);
-        g.DrawLine(&pDim, fx + s * 0.29f, fy + s * 0.38f, fx + s * 0.29f, fy + s * 0.74f);
-        g.DrawLine(&pDim, fx + s * 0.29f, fy + s * 0.74f, fx + s * 0.56f, fy + s * 0.74f);
+        setCrisp();
+        g.DrawRectangle(&pMain, snap(0.10f), snapy(0.14f), snap(0.46f) - snap(0.10f), snapy(0.40f) - snapy(0.14f));
+        g.DrawLine(&pDim, snap(0.28f), snapy(0.40f), snap(0.28f), snapy(0.74f));
+        g.DrawLine(&pDim, snap(0.28f), snapy(0.74f), snap(0.56f), snapy(0.74f));
+        setAA();
+        g.DrawEllipse(&pMain, x + sz * 0.56f, y + sz * 0.62f, sz * 0.30f, sz * 0.24f);
+        g.SetSmoothingMode(prevSm);
         return;
     }
     if (ext == L"cpp" || ext == L"cc" || ext == L"cxx" || ext == L"inl") { drawTag(L"C+", cMain); return; }
     if (ext == L"c") { drawTag(L"C", cMain); return; }
     if (ext == L"h" || ext == L"hpp" || ext == L"hxx" || ext == L"hh") { drawTag(L"H", cMain); return; }
     if (ext == L"py") { drawTag(L"PY", cMain); return; }
-    if (ext == L"cmake" || nm == L"cmakelists.txt") { drawTag(L"CM", cMain); return; }
     if (ext == L"ttf" || ext == L"otf" || ext == L"woff" || ext == L"woff2") { drawTag(L"Aa", cDim); return; }
     if (ext == L"exe" || ext == L"dll" || ext == L"sys")
     {
-        g.DrawRectangle(&pMain, fx + s * 0.12f, fy + s * 0.18f, s * 0.76f, s * 0.64f);
-        g.DrawLine(&pMain, fx + s * 0.12f, fy + s * 0.38f, fx + s * 0.88f, fy + s * 0.38f);
-        g.DrawLine(&pDim, fx + s * 0.24f, fy + s * 0.28f, fx + s * 0.42f, fy + s * 0.28f);
+        int x0 = snap(0.10f), x1 = snap(0.90f), y0 = snapy(0.16f), y1 = snapy(0.84f), yt = snapy(0.36f);
+        setCrisp();
+        g.DrawRectangle(&pMain, x0, y0, x1 - x0, y1 - y0);
+        g.DrawLine(&pMain, x0, yt, x1, yt);
+        g.DrawLine(&pDim, snap(0.24f), snapy(0.26f), snap(0.44f), snapy(0.26f));
+        g.SetSmoothingMode(prevSm);
         return;
     }
     if (ext == L"bat" || ext == L"cmd" || ext == L"ps1" || ext == L"sh")
     {
-        g.DrawRectangle(&pMain, fx + s * 0.10f, fy + s * 0.18f, s * 0.80f, s * 0.64f);
-        g.DrawLine(&pMain, fx + s * 0.26f, fy + s * 0.40f, fx + s * 0.44f, fy + s * 0.52f);
-        g.DrawLine(&pMain, fx + s * 0.44f, fy + s * 0.52f, fx + s * 0.26f, fy + s * 0.64f);
-        g.DrawLine(&pMain, fx + s * 0.52f, fy + s * 0.64f, fx + s * 0.74f, fy + s * 0.64f);
+        int x0 = snap(0.08f), x1 = snap(0.92f), y0 = snapy(0.16f), y1 = snapy(0.84f);
+        setCrisp();
+        g.DrawRectangle(&pMain, x0, y0, x1 - x0, y1 - y0);
+        g.DrawLine(&pMain, snap(0.52f), snapy(0.64f), snap(0.76f), snapy(0.64f));
+        setAA();
+        g.DrawLine(&pMain, snap(0.24f), snapy(0.38f), snap(0.44f), snapy(0.51f));
+        g.DrawLine(&pMain, snap(0.44f), snapy(0.51f), snap(0.24f), snapy(0.64f));
+        g.SetSmoothingMode(prevSm);
         return;
     }
     if (ext == L"png" || ext == L"jpg" || ext == L"jpeg" || ext == L"gif" || ext == L"bmp" || ext == L"webp" || ext == L"ico" || ext == L"svg")
     {
-        g.DrawRectangle(&pDim, fx + s * 0.12f, fy + s * 0.18f, s * 0.76f, s * 0.64f);
-        PointF mt[3] = {{fx + s * 0.16f, fy + s * 0.78f}, {fx + s * 0.44f, fy + s * 0.48f}, {fx + s * 0.70f, fy + s * 0.78f}};
+        int x0 = snap(0.10f), x1 = snap(0.90f), y0 = snapy(0.16f), y1 = snapy(0.84f);
+        setCrisp();
+        g.DrawRectangle(&pDim, x0, y0, x1 - x0, y1 - y0);
+        setAA();
+        PointF mt[3] = {{(float)snap(0.16f), (float)snapy(0.78f)}, {(float)snap(0.44f), (float)snapy(0.48f)}, {(float)snap(0.72f), (float)snapy(0.78f)}};
         g.DrawLines(&pMain, mt, 3);
-        g.DrawEllipse(&pMain, fx + s * 0.60f, fy + s * 0.28f, s * 0.16f, s * 0.16f);
+        g.DrawEllipse(&pMain, x + sz * 0.60f, y + sz * 0.28f, sz * 0.16f, sz * 0.16f);
+        g.SetSmoothingMode(prevSm);
         return;
     }
     if (nm == L".gitignore" || nm == L".gitattributes" || nm == L".gitmodules")
     {
-        SolidBrush bm(Color(255, GetRValue(cDim), GetGValue(cDim), GetBValue(cDim)));
-        g.DrawLine(&pDim, fx + s * 0.30f, fy + s * 0.24f, fx + s * 0.30f, fy + s * 0.76f);
-        g.DrawLine(&pDim, fx + s * 0.30f, fy + s * 0.54f, fx + s * 0.70f, fy + s * 0.30f);
-        g.FillEllipse(&bm, fx + s * 0.20f, fy + s * 0.14f, s * 0.20f, s * 0.20f);
-        g.FillEllipse(&bm, fx + s * 0.20f, fy + s * 0.66f, s * 0.20f, s * 0.20f);
-        g.FillEllipse(&bm, fx + s * 0.60f, fy + s * 0.20f, s * 0.20f, s * 0.20f);
+        SolidBrush bm(colDim);
+        setCrisp();
+        g.DrawLine(&pDim, snap(0.30f), snapy(0.24f), snap(0.30f), snapy(0.76f));
+        setAA();
+        g.DrawLine(&pDim, snap(0.30f), snapy(0.56f), snap(0.70f), snapy(0.30f));
+        float nr = std::max(1.5f, sz * 0.10f);
+        g.FillEllipse(&bm, snap(0.30f) - nr, snapy(0.22f) - nr, nr * 2.0f, nr * 2.0f);
+        g.FillEllipse(&bm, snap(0.30f) - nr, snapy(0.78f) - nr, nr * 2.0f, nr * 2.0f);
+        g.FillEllipse(&bm, snap(0.70f) - nr, snapy(0.28f) - nr, nr * 2.0f, nr * 2.0f);
+        g.SetSmoothingMode(prevSm);
         return;
     }
     if (ext == L"json" || ext == L"ini" || ext == L"cfg" || ext == L"toml" || ext == L"yaml" || ext == L"yml" || ext == L"rc")
@@ -2168,28 +2294,28 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
         drawTag(L"{}", cDim);
         return;
     }
-    if (ext == L"glsl" || ext == L"hlsl" || ext == L"vert" || ext == L"frag")
-    {
-        PointF tr[3] = {{fx + s * 0.50f, fy + s * 0.14f}, {fx + s * 0.86f, fy + s * 0.82f}, {fx + s * 0.14f, fy + s * 0.82f}};
-        g.DrawPolygon(&pMain, tr, 3);
-        return;
-    }
     if (ext == L"o" || ext == L"obj" || ext == L"lib" || ext == L"a" || ext == L"old" || ext == L"zip" || ext == L"7z" || ext == L"tar" || ext == L"gz" || ext == L"rar" || ext == L"bin")
     {
-        g.DrawRectangle(&pDim, fx + s * 0.18f, fy + s * 0.18f, s * 0.64f, s * 0.64f);
-        g.DrawLine(&pDim, fx + s * 0.50f, fy + s * 0.18f, fx + s * 0.50f, fy + s * 0.82f);
-        g.DrawLine(&pDim, fx + s * 0.18f, fy + s * 0.44f, fx + s * 0.82f, fy + s * 0.44f);
+        int x0 = snap(0.16f), x1 = snap(0.84f), y0 = snapy(0.16f), y1 = snapy(0.84f);
+        setCrisp();
+        g.DrawRectangle(&pDim, x0, y0, x1 - x0, y1 - y0);
+        g.DrawLine(&pDim, snap(0.50f), y0, snap(0.50f), y1);
+        g.DrawLine(&pDim, x0, snapy(0.44f), x1, snapy(0.44f));
+        g.SetSmoothingMode(prevSm);
         return;
     }
     if (ext == L"md" || ext == L"txt" || nm == L"license" || nm == L"readme")
     {
         drawDoc(pMain);
-        g.DrawLine(&pDim, fx + s * 0.30f, fy + s * 0.48f, fx + s * 0.72f, fy + s * 0.48f);
-        g.DrawLine(&pDim, fx + s * 0.30f, fy + s * 0.64f, fx + s * 0.72f, fy + s * 0.64f);
-        g.DrawLine(&pDim, fx + s * 0.30f, fy + s * 0.78f, fx + s * 0.56f, fy + s * 0.78f);
+        setCrisp();
+        g.DrawLine(&pDim, snap(0.30f), snapy(0.46f), snap(0.72f), snapy(0.46f));
+        g.DrawLine(&pDim, snap(0.30f), snapy(0.62f), snap(0.72f), snapy(0.62f));
+        g.DrawLine(&pDim, snap(0.30f), snapy(0.78f), snap(0.56f), snapy(0.78f));
+        g.SetSmoothingMode(prevSm);
         return;
     }
     drawDoc(pDim);
+    g.SetSmoothingMode(prevSm);
 }
 static bool confirmDiscardChanges();
 static CRITICAL_SECTION gRecCS;
@@ -2995,7 +3121,7 @@ static void rebuildFonts()
     gFontUI = CreateFontW(-MulDiv(10, gDpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                           DEFAULT_PITCH, L"Google Sans Code");
-    gFontTiny = CreateFontW(-MulDiv(7, gDpi, 72), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+    gFontTiny = CreateFontW(-MulDiv(8, gDpi, 72), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                             DEFAULT_PITCH, L"Google Sans Code");
     HDC dc = GetDC(NULL);
@@ -5566,50 +5692,47 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             COLORREF bgCol = hi ? t.lineHl : t.bgWindow;
             if (hi) roundFill(dc, gExpBtns[b], dpx(4), t.lineHl);
             {
-                Graphics bg(dc); bg.SetSmoothingMode(SmoothingModeAntiAlias);
                 COLORREF ic = hi ? t.accent : t.muted;
-                Pen ip(Color(255, GetRValue(ic), GetGValue(ic), GetBValue(ic)), 1.3f);
-                ip.SetLineJoin(LineJoinRound);
-                ip.SetStartCap(LineCapRound);
-                ip.SetEndCap(LineCapRound);
-                SolidBrush bgKnock(Color(255, GetRValue(bgCol), GetGValue(bgCol), GetBValue(bgCol)));
-                float cx = (gExpBtns[b].left + gExpBtns[b].right) * 0.5f;
-                float cy = (gExpBtns[b].top + gExpBtns[b].bottom) * 0.5f;
-                float s = (float)dpx(15);
-                if (b == 0) // New File: folded-corner document + bottom-right badge plus
+                int cx = (gExpBtns[b].left + gExpBtns[b].right) / 2;
+                int cy = (gExpBtns[b].top + gExpBtns[b].bottom) / 2;
+                int lw = std::max(1, (int)lroundf(dpxf(1.0f)));
+                HPEN hp = CreatePen(PS_SOLID, lw, ic);
+                HGDIOBJ oPen = SelectObject(dc, hp);
+                if (b == 0) // New File: crisp pixel-snapped document + badge plus
                 {
-                    float ox = cx - s * 0.05f;
-                    float l = ox - s * 0.36f, r = ox + s * 0.32f;
-                    float tp = cy - s * 0.44f, bt = cy + s * 0.42f, f = s * 0.24f;
-                    PointF doc[5] = {{l, tp}, {r - f, tp}, {r, tp + f}, {r, bt}, {l, bt}};
-                    bg.DrawPolygon(&ip, doc, 5);
-                    bg.DrawLine(&ip, r - f, tp, r - f, tp + f);
-                    bg.DrawLine(&ip, r - f, tp + f, r, tp + f);
-                    float px = r, py = bt - s * 0.04f, a = s * 0.19f, kr = a + 1.8f;
-                    bg.FillEllipse(&bgKnock, px - kr, py - kr, kr * 2.0f, kr * 2.0f);
-                    bg.DrawLine(&ip, px - a, py, px + a, py);
-                    bg.DrawLine(&ip, px, py - a, px, py + a);
+                    int l = cx - dpx(6), r = cx + dpx(4), tp = cy - dpx(7), bt = cy + dpx(6), f = dpx(4);
+                    MoveToEx(dc, l, tp, NULL); LineTo(dc, r - f, tp);
+                    LineTo(dc, r, tp + f); LineTo(dc, r, bt);
+                    LineTo(dc, l, bt); LineTo(dc, l, tp);
+                    MoveToEx(dc, r - f, tp, NULL); LineTo(dc, r - f, tp + f); LineTo(dc, r, tp + f);
+                    int px = r + dpx(1), py = bt - dpx(1), a = dpx(3);
+                    fillRectFast(dc, {px - a - 1, py - a - 1, px + a + 2, py + a + 2}, bgCol);
+                    MoveToEx(dc, px - a, py, NULL); LineTo(dc, px + a + 1, py);
+                    MoveToEx(dc, px, py - a, NULL); LineTo(dc, px, py + a + 1);
                 }
-                else if (b == 1) // New Folder: tabbed folder + bottom-right badge plus
+                else if (b == 1) // New Folder: crisp pixel-snapped tabbed folder + badge plus
                 {
-                    float ox = cx - s * 0.04f;
-                    float l = ox - s * 0.44f, r = ox + s * 0.40f;
-                    float tp = cy - s * 0.32f, bt = cy + s * 0.36f;
-                    PointF fld[6] = {{l, tp}, {l + s * 0.32f, tp}, {l + s * 0.44f, tp + s * 0.14f},
-                                     {r, tp + s * 0.14f}, {r, bt}, {l, bt}};
-                    bg.DrawPolygon(&ip, fld, 6);
-                    float px = r - s * 0.02f, py = bt - s * 0.02f, a = s * 0.19f, kr = a + 1.8f;
-                    bg.FillEllipse(&bgKnock, px - kr, py - kr, kr * 2.0f, kr * 2.0f);
-                    bg.DrawLine(&ip, px - a, py, px + a, py);
-                    bg.DrawLine(&ip, px, py - a, px, py + a);
+                    int l = cx - dpx(7), r = cx + dpx(6), tp = cy - dpx(5), bt = cy + dpx(6);
+                    int t1 = l + dpx(5), t2 = l + dpx(7), mid = tp + dpx(2);
+                    MoveToEx(dc, l, tp, NULL); LineTo(dc, t1, tp);
+                    LineTo(dc, t2, mid); LineTo(dc, r, mid);
+                    LineTo(dc, r, bt); LineTo(dc, l, bt); LineTo(dc, l, tp);
+                    int px = r - dpx(1), py = bt - dpx(1), a = dpx(3);
+                    fillRectFast(dc, {px - a - 1, py - a - 1, px + a + 2, py + a + 2}, bgCol);
+                    MoveToEx(dc, px - a, py, NULL); LineTo(dc, px + a + 1, py);
+                    MoveToEx(dc, px, py - a, NULL); LineTo(dc, px, py + a + 1);
                 }
-                else // Find Files: matching round-cap magnifying glass
+                else // Find Files: crisp AA magnifying glass
                 {
-                    float rad = s * 0.28f;
-                    float ocx = cx - s * 0.10f, ocy = cy - s * 0.10f;
+                    Graphics bg(dc); bg.SetSmoothingMode(SmoothingModeAntiAlias);
+                    Pen ip(Color(255, GetRValue(ic), GetGValue(ic), GetBValue(ic)), std::max(1.1f, dpxf(1.15f)));
+                    ip.SetStartCap(LineCapRound); ip.SetEndCap(LineCapRound);
+                    float rad = dpxf(4.2f), ocx = (float)cx - dpxf(1.4f), ocy = (float)cy - dpxf(1.4f);
                     bg.DrawEllipse(&ip, ocx - rad, ocy - rad, rad * 2.0f, rad * 2.0f);
-                    bg.DrawLine(&ip, ocx + rad * 0.72f, ocy + rad * 0.72f, cx + s * 0.38f, cy + s * 0.38f);
+                    bg.DrawLine(&ip, ocx + rad * 0.72f, ocy + rad * 0.72f, (float)cx + dpxf(5.4f), (float)cy + dpxf(5.4f));
                 }
+                SelectObject(dc, oPen);
+                DeleteObject(hp);
             }
             if (hi) applyInkHalo(gExpBtns[b], bgCol, dpx(11), 1.15f);
         }
@@ -5626,24 +5749,39 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         gExpPromptRc = {0, 0, 0, 0};
         if (gExpPromptMode != 0)
         {
-            std::wstring plStr;
-            if (gExpPromptMode == 1 || gExpPromptMode == 2)
-            {
-                std::wstring rl = expRelLabel(gExpPromptParent);
-                if (rl.size() > 18) rl = expDisplayName(gExpPromptParent);
-                plStr = (gExpPromptMode == 1 ? L"New file in " : L"New folder in ") + rl;
-            }
-            else
-                plStr = (gExpPromptMode == 3 ? L"Rename" : L"Find files");
+            const wchar_t *pl = (gExpPromptMode == 1) ? L"New File" : (gExpPromptMode == 2 ? L"New Folder" : (gExpPromptMode == 3 ? L"Rename" : L"Find Files"));
             RECT pb{gExpRect.left + dpx(8), y0 + dpx(8), gExpRect.right - dpx(8), y0 + dpx(36)};
             gExpPromptRc = {pb.left, pb.top - dpx(8), pb.right, pb.bottom};
-            drawNotchedInput(dc, pb, plStr.c_str(), gExpPromptBuf, true, t.bgWindow, t, 3);
+            drawNotchedInput(dc, pb, pl, gExpPromptBuf, true, t.bgWindow, t, 3);
             y0 += dpx(44);
         }
-        const auto &list = expActiveList();
+        const auto &baseList = expActiveList();
+        bool creatingInDir = (gExpPromptMode == 1 || gExpPromptMode == 2) && !gExpPromptParent.empty();
+        // Inject a live flickering ghost preview row directly beneath gExpPromptParent (never touches gExpFlat/disk!)
+        ExpEntry ghostEn{};
+        struct DispRow { const ExpEntry *en; int flatIdx; bool isGhost; };
+        static std::vector<DispRow> disp;
+        disp.clear();
+        disp.reserve(baseList.size() + (creatingInDir ? 1 : 0));
+        bool ghostAdded = false;
+        for (size_t i = 0; i < baseList.size(); i++)
+        {
+            disp.push_back({&baseList[i], (int)i, false});
+            if (creatingInDir && !ghostAdded && baseList[i].dir &&
+                _wcsicmp(baseList[i].path.c_str(), gExpPromptParent.c_str()) == 0)
+            {
+                ghostEn.dir = (gExpPromptMode == 2);
+                ghostEn.open = false;
+                ghostEn.depth = baseList[i].depth + 1;
+                ghostEn.name = gExpPromptBuf.empty() ? (ghostEn.dir ? L"new folder..." : L"new file...") : gExpPromptBuf;
+                ghostEn.path = joinPath(gExpPromptParent, ghostEn.name);
+                disp.push_back({&ghostEn, -1, true});
+                ghostAdded = true;
+            }
+        }
         int rowH = dpx(24);
         int vis = std::max(1, (int)((gExpRect.bottom - y0) / rowH));
-        int maxExpS = std::max(0, (int)list.size() - vis);
+        int maxExpS = std::max(0, (int)disp.size() - vis);
         gExpScroll = std::clamp(gExpScroll, 0, maxExpS);
         gExpScrollAnim = std::clamp(gExpScrollAnim, 0.0, (double)maxExpS);
         int expBase = (int)floor(gExpScrollAnim);
@@ -5651,27 +5789,39 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         int expL = gExpRect.left + (gSet.expSide == 1 ? 1 : 0);
         int expR = gExpRect.right - (gSet.expSide == 0 ? 1 : 0);
         bool multiSel = (gExpSelSet.size() > 1);
+        float ghostPulse = creatingInDir ? (0.5f + 0.5f * cosf((float)fmod(nowSec(), 0.75) / 0.75f * 6.2831853f)) : 1.0f;
+        auto mixRgb = [](COLORREF a, COLORREF b, float f) {
+            return RGB((int)(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * f),
+                       (int)(GetGValue(a) + (GetGValue(b) - GetGValue(a)) * f),
+                       (int)(GetBValue(a) + (GetBValue(b) - GetBValue(a)) * f));
+        };
         if (!gRowClipRgn) gRowClipRgn = CreateRectRgn(0, 0, 1, 1);
         SetRectRgn(gRowClipRgn, expL, y0, expR, gExpRect.bottom);
         SelectClipRgn(dc, gRowClipRgn);
-        bool creatingInDir = (gExpPromptMode == 1 || gExpPromptMode == 2) && !gExpPromptParent.empty();
-        // Selected/active row fills first
+        // Selected/active/ghost row fills first
         for (int i = 0; i < vis + 2; i++)
         {
-            int idx = expBase + i;
-            if (idx >= (int)list.size()) break;
-            const auto &en = list[idx];
+            int di = expBase + i;
+            if (di >= (int)disp.size()) break;
+            const auto &dr = disp[di];
+            const auto &en = *dr.en;
+            int ry = y0 + i * rowH - expOffY;
+            if (dr.isGhost)
+            {
+                COLORREF gBg = mixRgb(t.bgWindow, t.lineHl, ghostPulse);
+                fillRectFast(dc, {expL, ry, expR, ry + rowH}, gBg);
+                COLORREF gBar = mixRgb(t.bgWindow, t.accent, ghostPulse);
+                fillRectFast(dc, {expL, ry, expL + dpx(2), ry + rowH}, gBar);
+                continue;
+            }
             bool isCur = !en.dir && !ed.path.empty() && _wcsicmp(en.path.c_str(), ed.path.c_str()) == 0;
             bool isSel = isExpSelected(en.path);
             bool isCreateDst = creatingInDir && en.dir && _wcsicmp(en.path.c_str(), gExpPromptParent.c_str()) == 0;
-            int ry = y0 + i * rowH - expOffY;
             if (isSel || isCur || isCreateDst)
                 fillRectFast(dc, {expL, ry, expR, ry + rowH}, (isSel || (!multiSel && isCur)) ? t.selBg : t.lineHl);
-            if (isCreateDst)
-                fillRectFast(dc, {expL, ry, expL + dpx(2), ry + rowH}, t.accent);
         }
         // Single smooth sliding hover box behind Explorer icons & filenames
-        if (gExpSlide.a > 0.01f && gExpSlide.w > 1.0f)
+        if (gExpSlide.a > 0.01f && gExpSlide.w > 1.0f && !creatingInDir)
         {
             Graphics sg(dc); sg.SetSmoothingMode(SmoothingModeAntiAlias);
             sg.SetClip(Rect(gExpRect.left, y0, gExpRect.right - gExpRect.left, std::max(0, (int)(gExpRect.bottom - y0))));
@@ -5685,16 +5835,30 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             SetDCPenColor(dc, t.muted);
             for (int i = 0; i < vis + 2; i++)
             {
-                int idx = expBase + i;
-                if (idx >= (int)list.size()) break;
-                const auto &en = list[idx];
+                int di = expBase + i;
+                if (di >= (int)disp.size()) break;
+                const auto &dr = disp[di];
+                const auto &en = *dr.en;
                 int ry = y0 + i * rowH - expOffY;
+                int ix = gExpRect.left + dpx(12) + en.depth * dpx(14);
+                int cy = ry + rowH / 2;
+                int isz = dpx(15);
+                if (dr.isGhost)
+                {
+                    COLORREF gTxt = mixRgb(t.bgWindow, gExpPromptBuf.empty() ? t.muted : t.accent, 0.20f + 0.80f * ghostPulse);
+                    ThemeColors gt = t;
+                    gt.accent = gTxt; gt.text = gTxt; gt.muted = mixRgb(t.bgWindow, t.muted, 0.20f + 0.80f * ghostPulse);
+                    drawFileIcon(dc, en.name, en.dir, false, ix + dpx(7), cy - isz / 2, isz, gt, false, &expG);
+                    SetTextColor(dc, gTxt);
+                    RECT tr{ix + dpx(7) + isz + dpx(6), ry, gExpRect.right - dpx(10), ry + rowH};
+                    DrawTextW(dc, en.name.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    continue;
+                }
+                int idx = dr.flatIdx;
                 bool isCur = !en.dir && !ed.path.empty() && _wcsicmp(en.path.c_str(), ed.path.c_str()) == 0;
                 bool isSel = isExpSelected(en.path);
                 bool brightRow = isSel || (!multiSel && isCur);
                 COLORREF rowBg = brightRow ? t.selBg : ((isCur || idx == gExpHover) ? t.lineHl : t.bgWindow);
-                int ix = gExpRect.left + dpx(12) + en.depth * dpx(14);
-                int cy = ry + rowH / 2;
                 if (en.dir)
                 {
                     HGDIOBJ ocp = SelectObject(dc, GetStockObject(DC_PEN));
@@ -5703,12 +5867,11 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                     else         { MoveToEx(dc, ix - c / 2, cy - c, NULL); LineTo(dc, ix + c / 2 + 1, cy); LineTo(dc, ix - c / 2 - 1, cy + c + 1); }
                     SelectObject(dc, ocp);
                 }
-                int isz = dpx(15);
                 drawFileIcon(dc, en.name, en.dir, en.open, ix + dpx(7), cy - isz / 2, isz, t, brightRow, &expG);
                 SetTextColor(dc, brightRow ? selTextCol() : (en.dir ? t.accent : t.text));
                 RECT tr{ix + dpx(7) + isz + dpx(6), ry, gExpRect.right - dpx(10), ry + rowH};
                 DrawTextW(dc, en.name.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-                if (idx == gExpHover)
+                if (!creatingInDir && idx == gExpHover)
                 {
                     RECT inkRc{ix - dpx(6), ry + 1, gExpRect.right - dpx(10), ry + rowH - 1};
                     applyInkHalo(inkRc, rowBg, dpx(10), 1.3f);
@@ -5717,13 +5880,13 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         }
         SelectClipRgn(dc, NULL);
         // Explorer sleek monochrome scrollbar
-        if ((int)list.size() > vis)
+        if ((int)disp.size() > vis)
         {
             int sbW = dpx(5), sbX = gExpRect.right - sbW - dpx(4);
             int trackH = gExpRect.bottom - y0;
             gExpSbTrack = {sbX - dpx(3), y0, gExpRect.right, gExpRect.bottom};
-            int thH = std::max(dpx(24), trackH * vis / (int)list.size());
-            int maxS = std::max(1, (int)list.size() - vis);
+            int thH = std::max(dpx(24), trackH * vis / (int)disp.size());
+            int maxS = std::max(1, (int)disp.size() - vis);
             int thY = y0 + (int)((trackH - thH) * std::clamp(gExpScrollAnim / maxS, 0.0, 1.0));
             gExpSbThumb = {sbX, thY, sbX + sbW, thY + thH};
             Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -6329,26 +6492,27 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             SolidBrush rb(Color(255, GetRValue(rcol), GetGValue(rcol), GetBValue(rcol)));
             if (gRunning) tg.FillRectangle(&rb, rx - s + 1, ry2 - s + 1, s * 2 - 2, s * 2 - 2);
             else { PointF tri[3] = {{(float)(rx - s + 1), (float)(ry2 - s)}, {(float)(rx + s), (float)ry2}, {(float)(rx - s + 1), (float)(ry2 + s)}}; tg.FillPolygon(&rb, tri, 3); }
-            // Precision single-path 8-tooth Settings cogwheel (transparent center hole)
-            float gx = (gTopBtns[3].left + gTopBtns[3].right) * 0.5f, gy = th * 0.5f;
+            // Crisp single-path 8-tooth Settings cogwheel (exact DPI float radii, pixel-centered!)
+            float gx = floorf((gTopBtns[3].left + gTopBtns[3].right) * 0.5f) + 0.5f;
+            float gy = floorf(th * 0.5f) + 0.5f;
             COLORREF gc = (gTopHover == 3 || gSettingsOpen) ? t.text : t.muted;
-            Pen gp(Color(255, GetRValue(gc), GetGValue(gc), GetBValue(gc)), 1.3f);
+            Pen gp(Color(255, GetRValue(gc), GetGValue(gc), GetBValue(gc)), std::max(1.1f, dpxf(1.2f)));
             gp.SetLineJoin(LineJoinRound);
             const int teeth = 8;
-            const float rIn = (float)dpx(4.8f), rOut = (float)dpx(6.7f), step = 6.2831853f / teeth;
+            const float rIn = dpxf(4.7f), rOut = dpxf(6.7f), step = 6.2831853f / teeth;
             PointF pts[32];
             for (int k = 0; k < teeth; k++)
             {
                 float a = k * step;
-                pts[k * 4 + 0] = {gx + cosf(a - step * 0.30f) * rIn,  gy + sinf(a - step * 0.30f) * rIn};
+                pts[k * 4 + 0] = {gx + cosf(a - step * 0.29f) * rIn,  gy + sinf(a - step * 0.29f) * rIn};
                 pts[k * 4 + 1] = {gx + cosf(a - step * 0.17f) * rOut, gy + sinf(a - step * 0.17f) * rOut};
                 pts[k * 4 + 2] = {gx + cosf(a + step * 0.17f) * rOut, gy + sinf(a + step * 0.17f) * rOut};
-                pts[k * 4 + 3] = {gx + cosf(a + step * 0.30f) * rIn,  gy + sinf(a + step * 0.30f) * rIn};
+                pts[k * 4 + 3] = {gx + cosf(a + step * 0.29f) * rIn,  gy + sinf(a + step * 0.29f) * rIn};
             }
             GraphicsPath gear;
             gear.AddPolygon(pts, 32);
             tg.DrawPath(&gp, &gear);
-            float rCore = (float)dpx(2.2f);
+            float rCore = dpxf(2.2f);
             tg.DrawEllipse(&gp, gx - rCore, gy - rCore, rCore * 2.0f, rCore * 2.0f);
         }
         if (gTopHover == 4 || gRunning) applyInkHalo(gTopBtns[4], runBg, dpx(12), 0.85f);
@@ -7233,6 +7397,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         else stepSlide(gExpSlide, false, 0, 0, 0, 0, 0);
 
+        // Pulsing ghost preview row inside Explorer while naming a new file/folder (~25 Hz)
+        static double sLastGhostPaint = 0.0;
+        if ((gExpPromptMode == 1 || gExpPromptMode == 2) && gExpOpen && (now - sLastGhostPaint) >= 0.04)
+        {
+            sLastGhostPaint = now;
+            needPaint = true;
+        }
         // Crash recovery: snapshot dirty text buffers after a short idle (or every 10s while typing).
         static uint64_t sSeenVer = 0;
         static double sEditAt = 0.0;
