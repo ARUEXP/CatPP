@@ -22,6 +22,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -337,9 +338,10 @@ static inline bool matchCombo(const KeyCombo &kc, WPARAM w, bool ctrl, bool shif
 }
 
 // ---------------------------------------------------------------------------
-// Built-in C++ Snippets (preserved verbatim from CatPP)
+// Built-in Snippets (C/C++/Headers, Objective-C, GLSL, HLSL, Markdown, SVG)
 // ---------------------------------------------------------------------------
-struct Snippet { const wchar_t *trigger; const wchar_t *desc; const wchar_t *tpl; };
+enum SnipGroup : uint8_t { SNIP_CPP = 0, SNIP_OBJC = 1, SNIP_GLSL = 2, SNIP_HLSL = 3, SNIP_MD = 4, SNIP_SVG = 5 };
+struct Snippet { const wchar_t *trigger; const wchar_t *desc; const wchar_t *tpl; uint8_t group = SNIP_CPP; };
 
 static const std::vector<Snippet> &builtinSnippets()
 {
@@ -418,7 +420,140 @@ static const std::vector<Snippet> &builtinSnippets()
         {L"sptr", L"shared_ptr (<memory>)", L"std::shared_ptr<int> | = std::make_shared<int>();"},
         {L"thread", L"std::thread (<thread>)", L"std::thread t([&]() {\n    |\n});\nt.join();"},
         {L"mutex", L"std::mutex (<mutex>)", L"std::mutex |;"},
-        {L"lock", L"lock_guard on a mutex", L"std::lock_guard<std::mutex> lock(|);"}
+        {L"lock", L"lock_guard on a mutex", L"std::lock_guard<std::mutex> lock(|);"},
+        // C & Header (.c, .h, .hpp, .cxx)
+        {L"hdr", L"Header file (#pragma once)", L"#pragma once\n\n|", SNIP_CPP},
+        {L"guard", L"Classic #ifndef include guard", L"#ifndef |MY_HEADER_H\n#define MY_HEADER_H\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n\n\n#ifdef __cplusplus\n}\n#endif\n\n#endif // MY_HEADER_H", SNIP_CPP},
+        {L"externc", L"extern \"C\" block", L"#ifdef __cplusplus\nextern \"C\" {\n#endif\n|\n#ifdef __cplusplus\n}\n#endif", SNIP_CPP},
+        {L"mainc", L"C main() template", L"#include <stdio.h>\n\nint main(int argc, char *argv[]) {\n    |\n    return 0;\n}", SNIP_CPP},
+        {L"structc", L"typedef struct (C)", L"typedef struct | {\n    int value;\n} Name;", SNIP_CPP},
+        {L"typedef", L"typedef alias", L"typedef | Name;", SNIP_CPP},
+        {L"malloc", L"malloc with NULL check", L"void *| = malloc(size);\nif (!) {\n    return NULL;\n}", SNIP_CPP},
+        {L"calloc", L"calloc zero-initialized array", L"int *| = (int *)calloc(count, sizeof(int));", SNIP_CPP},
+        {L"fopen", L"fopen + fclose block", L"FILE *f = fopen(\"|\", \"r\");\nif (f) {\n    \n    fclose(f);\n}", SNIP_CPP},
+        {L"fprintf", L"fprintf(stderr, ...)", L"fprintf(stderr, \"%|\\n\");", SNIP_CPP},
+        {L"hpp", L"C++ header class skeleton", L"#pragma once\n\nclass | {\npublic:\n    \n    \nprivate:\n    \n};", SNIP_CPP},
+        {L"cxx", L"Modern C++ source template", L"#include <iostream>\n\nint main() {\n    |\n    return 0;\n}", SNIP_CPP},
+        // Objective-C (.m, .mm)
+        {L"interface", L"@interface class decl", L"@interface | : NSObject\n\n@end", SNIP_OBJC},
+        {L"impl", L"@implementation class", L"@implementation |\n\n@end", SNIP_OBJC},
+        {L"proto", L"@protocol declaration", L"@protocol | <NSObject>\n\n@end", SNIP_OBJC},
+        {L"prop", L"@property (strong, nonatomic)", L"@property (strong, nonatomic) | *name;", SNIP_OBJC},
+        {L"propa", L"@property (assign, nonatomic)", L"@property (assign, nonatomic) | name;", SNIP_OBJC},
+        {L"propw", L"@property (weak, nonatomic)", L"@property (weak, nonatomic) | *name;", SNIP_OBJC},
+        {L"method", L"Instance method -(...)", L"- (void)| {\n    \n}", SNIP_OBJC},
+        {L"cmethod", L"Class method +(...)", L"+ (instancetype)| {\n    \n}", SNIP_OBJC},
+        {L"initm", L"- (instancetype)init", L"- (instancetype)init {\n    self = [super init];\n    if (self) {\n        |\n    }\n    return self;\n}", SNIP_OBJC},
+        {L"dealloc", L"- (void)dealloc", L"- (void)dealloc {\n    |\n}", SNIP_OBJC},
+        {L"pool", L"@autoreleasepool block", L"@autoreleasepool {\n    |\n}", SNIP_OBJC},
+        {L"nslog", L"NSLog(@\"...\")", L"NSLog(@\"%|\");", SNIP_OBJC},
+        {L"nsstr", L"NSString *s = @\"...\";", L"NSString *| = @\"\";", SNIP_OBJC},
+        {L"nsarr", L"NSArray literal", L"NSArray *| = @[];", SNIP_OBJC},
+        {L"nsdict", L"NSDictionary literal", L"NSDictionary *| = @{};", SNIP_OBJC},
+        {L"import", L"#import \"Header.h\"", L"#import \"|.h\"", SNIP_OBJC},
+        {L"importf", L"#import <Foundation/Foundation.h>", L"#import <Foundation/Foundation.h>\n|", SNIP_OBJC},
+        {L"mainm", L"Objective-C main()", L"#import <Foundation/Foundation.h>\n\nint main(int argc, const char *argv[]) {\n    @autoreleasepool {\n        NSLog(@\"|\");\n    }\n    return 0;\n}", SNIP_OBJC},
+        {L"tryobj", L"@try / @catch / @finally", L"@try {\n    |\n} @catch (NSException *ex) {\n    NSLog(@\"%@\", ex);\n} @finally {\n    \n}", SNIP_OBJC},
+        {L"block", L"Obj-C block variable", L"void (^|)(void) = ^{\n    \n};", SNIP_OBJC},
+        {L"sel", L"@selector(...)", L"@selector(|)", SNIP_OBJC},
+        {L"each", L"Fast enumeration for-in", L"for (id | in array) {\n    \n}", SNIP_OBJC},
+        // GLSL (.glsl, .vert, .frag, .geom, .comp)
+        {L"glsl", L"#version 330 core header", L"#version 330 core\n|", SNIP_GLSL},
+        {L"vert", L"GLSL vertex shader template", L"#version 330 core\n\nlayout (location = 0) in vec3 aPos;\nlayout (location = 1) in vec2 aUV;\n\nuniform mat4 uMVP;\nout vec2 vUV;\n\nvoid main() {\n    vUV = aUV;\n    gl_Position = uMVP * vec4(aPos, 1.0);\n    |\n}", SNIP_GLSL},
+        {L"frag", L"GLSL fragment shader template", L"#version 330 core\n\nin vec2 vUV;\nout vec4 FragColor;\n\nuniform sampler2D uTex;\n\nvoid main() {\n    FragColor = texture(uTex, vUV);\n    |\n}", SNIP_GLSL},
+        {L"comp", L"GLSL compute shader template", L"#version 430 core\nlayout (local_size_x = 8, local_size_y = 8, local_size_z = 1) in;\n\nvoid main() {\n    uvec3 id = gl_GlobalInvocationID;\n    |\n}", SNIP_GLSL},
+        {L"layout", L"layout (location = N)", L"layout (location = |) in vec3 aPos;", SNIP_GLSL},
+        {L"uniform", L"uniform declaration", L"uniform | uValue;", SNIP_GLSL},
+        {L"ubo", L"Uniform buffer block", L"layout (std140, binding = 0) uniform | {\n    mat4 view;\n    mat4 proj;\n};", SNIP_GLSL},
+        {L"vec2", L"vec2 variable", L"vec2 | = vec2(0.0);", SNIP_GLSL},
+        {L"vec3", L"vec3 variable", L"vec3 | = vec3(0.0);", SNIP_GLSL},
+        {L"vec4", L"vec4 variable", L"vec4 | = vec4(1.0);", SNIP_GLSL},
+        {L"ivec2", L"ivec2 variable", L"ivec2 | = ivec2(0);", SNIP_GLSL},
+        {L"mat3", L"mat3 identity", L"mat3 | = mat3(1.0);", SNIP_GLSL},
+        {L"mat4", L"mat4 identity", L"mat4 | = mat4(1.0);", SNIP_GLSL},
+        {L"samp2d", L"uniform sampler2D", L"uniform sampler2D |;", SNIP_GLSL},
+        {L"sampcube", L"uniform samplerCube", L"uniform samplerCube |;", SNIP_GLSL},
+        {L"main", L"GLSL main()", L"void main() {\n    |\n}", SNIP_GLSL},
+        {L"struct", L"GLSL struct", L"struct | {\n    vec3 pos;\n};", SNIP_GLSL},
+        {L"mix", L"mix(a, b, t)", L"mix(|, b, t)", SNIP_GLSL},
+        {L"smooth", L"smoothstep(e0, e1, x)", L"smoothstep(0.0, 1.0, |)", SNIP_GLSL},
+        {L"fresnel", L"Schlick Fresnel helper", L"vec3 fresnelSchlick(float cosTheta, vec3 F0) {\n    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);\n}|", SNIP_GLSL},
+        {L"phong", L"Basic Blinn-Phong diffuse+spec", L"vec3 N = normalize(vNormal);\nvec3 L = normalize(uLightPos - vWorldPos);\nvec3 V = normalize(uViewPos - vWorldPos);\nvec3 H = normalize(L + V);\nfloat diff = max(dot(N, L), 0.0);\nfloat spec = pow(max(dot(N, H), 0.0), 32.0);\n|", SNIP_GLSL},
+        // HLSL (.hlsl, .fx, .hlsli)
+        {L"hlsl", L"HLSL VS+PS boilerplate", L"cbuffer FrameCB : register(b0) {\n    float4x4 uMVP;\n};\n\nstruct VSIn  { float3 pos : POSITION; float2 uv : TEXCOORD0; };\nstruct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n\nVSOut VSMain(VSIn i) {\n    VSOut o;\n    o.pos = mul(uMVP, float4(i.pos, 1.0));\n    o.uv = i.uv;\n    return o;\n}\n\nfloat4 PSMain(VSOut i) : SV_Target {\n    |\n    return float4(i.uv, 1.0, 1.0);\n}", SNIP_HLSL},
+        {L"vs", L"HLSL vertex shader", L"VSOut VSMain(VSIn input) {\n    VSOut o;\n    o.pos = mul(uMVP, float4(input.pos, 1.0));\n    |\n    return o;\n}", SNIP_HLSL},
+        {L"ps", L"HLSL pixel shader", L"float4 PSMain(VSOut input) : SV_Target {\n    |\n    return float4(1.0, 1.0, 1.0, 1.0);\n}", SNIP_HLSL},
+        {L"cs", L"HLSL compute shader", L"[numthreads(8, 8, 1)]\nvoid CSMain(uint3 id : SV_DispatchThreadID) {\n    |\n}", SNIP_HLSL},
+        {L"cbuffer", L"cbuffer register(b0)", L"cbuffer | : register(b0) {\n    float4x4 mvp;\n};", SNIP_HLSL},
+        {L"tex2d", L"Texture2D register(t0)", L"Texture2D | : register(t0);", SNIP_HLSL},
+        {L"samp", L"SamplerState register(s0)", L"SamplerState | : register(s0);", SNIP_HLSL},
+        {L"vsin", L"VSIn struct", L"struct VSIn {\n    float3 pos : POSITION;\n    float2 uv  : TEXCOORD0;\n};|", SNIP_HLSL},
+        {L"vsout", L"VSOut struct", L"struct VSOut {\n    float4 pos : SV_Position;\n    float2 uv  : TEXCOORD0;\n};|", SNIP_HLSL},
+        {L"float2", L"float2 variable", L"float2 | = float2(0.0, 0.0);", SNIP_HLSL},
+        {L"float3", L"float3 variable", L"float3 | = float3(0.0, 0.0, 0.0);", SNIP_HLSL},
+        {L"float4", L"float4 variable", L"float4 | = float4(1.0, 1.0, 1.0, 1.0);", SNIP_HLSL},
+        {L"float4x4", L"float4x4 matrix", L"float4x4 |;", SNIP_HLSL},
+        {L"mul", L"mul(mat, vec)", L"mul(|, float4(pos, 1.0))", SNIP_HLSL},
+        {L"lerp", L"lerp(a, b, t)", L"lerp(|, b, t)", SNIP_HLSL},
+        {L"sat", L"saturate(x)", L"saturate(|)", SNIP_HLSL},
+        {L"struct", L"HLSL struct", L"struct | {\n    float3 pos;\n};", SNIP_HLSL},
+        // Markdown (.md, .markdown)
+        {L"h1", L"Heading 1", L"# |", SNIP_MD},
+        {L"h2", L"Heading 2", L"## |", SNIP_MD},
+        {L"h3", L"Heading 3", L"### |", SNIP_MD},
+        {L"h4", L"Heading 4", L"#### |", SNIP_MD},
+        {L"h5", L"Heading 5", L"##### |", SNIP_MD},
+        {L"h6", L"Heading 6", L"###### |", SNIP_MD},
+        {L"bold", L"Bold text **...**", L"**|**", SNIP_MD},
+        {L"italic", L"Italic text *...*", L"*|*", SNIP_MD},
+        {L"strike", L"Strikethrough ~~...~~", L"~~|~~", SNIP_MD},
+        {L"code", L"Inline code `...`", L"`|`", SNIP_MD},
+        {L"codeblk", L"Fenced code block", L"```|\n\n```", SNIP_MD},
+        {L"cppblk", L"C++ fenced code block", L"```cpp\n|\n```", SNIP_MD},
+        {L"jsblk", L"JS fenced code block", L"```js\n|\n```", SNIP_MD},
+        {L"pyblk", L"Python fenced code block", L"```py\n|\n```", SNIP_MD},
+        {L"shblk", L"Shell fenced code block", L"```sh\n|\n```", SNIP_MD},
+        {L"link", L"Link [text](url)", L"[|text](https://example.com)", SNIP_MD},
+        {L"img", L"Image ![alt](path)", L"![|alt](image.png)", SNIP_MD},
+        {L"ul", L"Bullet list", L"- |\n- \n- ", SNIP_MD},
+        {L"ol", L"Numbered list", L"1. |\n2. \n3. ", SNIP_MD},
+        {L"task", L"Unchecked task item", L"- [ ] |", SNIP_MD},
+        {L"taskx", L"Checked task item", L"- [x] |", SNIP_MD},
+        {L"quote", L"Blockquote", L"> |", SNIP_MD},
+        {L"table", L"Markdown table", L"| Column A | Column B |\n| :--- | :--- |\n| | | |\n| | |", SNIP_MD},
+        {L"hr", L"Horizontal rule", L"---\n|", SNIP_MD},
+        {L"details", L"Collapsible <details>", L"<details>\n<summary>|</summary>\n\nContent\n\n</details>", SNIP_MD},
+        {L"badge", L"Shields.io badge", L"![|label](https://img.shields.io/badge/label-value-18181b?style=for-the-badge)", SNIP_MD},
+        {L"note", L"GitHub NOTE callout", L"> [!NOTE]\n> |", SNIP_MD},
+        {L"tip", L"GitHub TIP callout", L"> [!TIP]\n> |", SNIP_MD},
+        {L"warn", L"GitHub WARNING callout", L"> [!WARNING]\n> |", SNIP_MD},
+        {L"frontmatter", L"YAML frontmatter", L"---\ntitle: |\ndate: 2026-12-29\n---\n", SNIP_MD},
+        {L"readme", L"Clean README template", L"# |Project Name\n\nShort description.\n\n## Features\n\n- Feature 1\n- Feature 2\n\n## Usage\n\n```sh\n./run\n```\n", SNIP_MD},
+        // SVG (.svg)
+        {L"svg", L"SVG document root", L"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\">\n  |\n</svg>", SNIP_SVG},
+        {L"svgview", L"SVG responsive viewBox", L"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">\n  |\n</svg>", SNIP_SVG},
+        {L"rect", L"<rect> element", L"<rect x=\"|16\" y=\"16\" width=\"64\" height=\"64\" rx=\"8\" fill=\"#4f8cff\" />", SNIP_SVG},
+        {L"rrect", L"Rounded card <rect>", L"<rect x=\"|8\" y=\"8\" width=\"240\" height=\"120\" rx=\"16\" fill=\"#1e1e2e\" stroke=\"#45475a\" stroke-width=\"2\" />", SNIP_SVG},
+        {L"circle", L"<circle> element", L"<circle cx=\"|128\" cy=\"128\" r=\"48\" fill=\"#50fa7b\" />", SNIP_SVG},
+        {L"ellipse", L"<ellipse> element", L"<ellipse cx=\"|128\" cy=\"128\" rx=\"64\" ry=\"36\" fill=\"#bd93f9\" />", SNIP_SVG},
+        {L"line", L"<line> element", L"<line x1=\"|16\" y1=\"16\" x2=\"112\" y2=\"112\" stroke=\"currentColor\" stroke-width=\"4\" stroke-linecap=\"round\" />", SNIP_SVG},
+        {L"polyline", L"<polyline> element", L"<polyline points=\"|16,80 48,32 80,64 112,24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\" />", SNIP_SVG},
+        {L"polygon", L"<polygon> triangle", L"<polygon points=\"|64,16 112,104 16,104\" fill=\"#ffb86c\" />", SNIP_SVG},
+        {L"path", L"<path> element", L"<path d=\"M |16 64 C 48 16, 80 112, 112 64\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"4\" stroke-linecap=\"round\" />", SNIP_SVG},
+        {L"text", L"<text> element", L"<text x=\"|128\" y=\"128\" font-size=\"24\" text-anchor=\"middle\" fill=\"currentColor\">Hello</text>", SNIP_SVG},
+        {L"g", L"<g> transform group", L"<g transform=\"translate(|0, 0)\">\n  \n</g>", SNIP_SVG},
+        {L"defs", L"<defs> block", L"<defs>\n  |\n</defs>", SNIP_SVG},
+        {L"lingrad", L"<linearGradient> def", L"<linearGradient id=\"|grad\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n  <stop offset=\"0%\" stop-color=\"#ff7edb\" />\n  <stop offset=\"100%\" stop-color=\"#36f9f6\" />\n</linearGradient>", SNIP_SVG},
+        {L"radgrad", L"<radialGradient> def", L"<radialGradient id=\"|rgrad\" cx=\"50%\" cy=\"50%\" r=\"50%\">\n  <stop offset=\"0%\" stop-color=\"#ffffff\" />\n  <stop offset=\"100%\" stop-color=\"#1e1e2e\" />\n</radialGradient>", SNIP_SVG},
+        {L"stop", L"Gradient <stop>", L"<stop offset=\"|50%\" stop-color=\"#ffffff\" stop-opacity=\"1\" />", SNIP_SVG},
+        {L"clip", L"<clipPath> def", L"<clipPath id=\"|clip\">\n  <rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" rx=\"12\" />\n</clipPath>", SNIP_SVG},
+        {L"mask", L"<mask> def", L"<mask id=\"|m\">\n  <rect width=\"100%\" height=\"100%\" fill=\"white\" />\n</mask>", SNIP_SVG},
+        {L"use", L"<use href=\"#...\" />", L"<use href=\"#|\" x=\"0\" y=\"0\" />", SNIP_SVG},
+        {L"icon", L"24x24 stroke icon template", L"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  |\n</svg>", SNIP_SVG},
+        {L"card", L"Gradient SVG card sample", L"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 180\" width=\"320\" height=\"180\">\n  <defs>\n    <linearGradient id=\"bg\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#2b2d42\" />\n      <stop offset=\"100%\" stop-color=\"#1a1b26\" />\n    </linearGradient>\n  </defs>\n  <rect x=\"8\" y=\"8\" width=\"304\" height=\"164\" rx=\"16\" fill=\"url(#bg)\" stroke=\"#414868\" stroke-width=\"2\" />\n  <circle cx=\"64\" cy=\"90\" r=\"28\" fill=\"#7aa2f7\" />\n  <text x=\"112\" y=\"96\" font-size=\"22\" fill=\"#c0caf5\">|CatPP SVG</text>\n</svg>", SNIP_SVG},
+        {L"arrow", L"Simple arrow path", L"<path d=\"M |4 12 L 20 12 M 14 6 L 20 12 L 14 18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" />", SNIP_SVG},
+        {L"star", L"5-point star polygon", L"<polygon points=\"|50,5 61,35 95,35 67,57 78,90 50,70 22,90 33,57 5,35 39,35\" fill=\"#fede5d\" />", SNIP_SVG},
+        {L"check", L"Checkmark path", L"<path d=\"M |5 13 L 10 18 L 19 6\" fill=\"none\" stroke=\"#50fa7b\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" />", SNIP_SVG}
     };
     return v;
 }
@@ -549,9 +684,9 @@ struct EdCacheKey
     long long fsz = 0;
     uint64_t ver = 0;
     bool wordWrap = false, lineHl = false, indentGuides = false, bracketMatch = false;
-    bool haloMode = false, haloNoise = false, isBin = false, isImg = false, flcSrc = false, findOpen = false;
+    bool haloMode = false, haloNoise = false, isBin = false, isImg = false, flcSrc = false, docPrev = false, findOpen = false;
     void *prevImg = NULL;
-    int panX = 0, panY = 0, zoomI = 0;
+    int panX = 0, panY = 0, zoomI = 0, mdScroll = 0;
     std::wstring path, findQ;
     bool operator==(const EdCacheKey &o) const
     {
@@ -565,8 +700,8 @@ struct EdCacheKey
                ancR == o.ancR && ancC == o.ancC && flcType == o.flcType && fsz == o.fsz && ver == o.ver &&
                wordWrap == o.wordWrap && lineHl == o.lineHl && indentGuides == o.indentGuides &&
                bracketMatch == o.bracketMatch && haloMode == o.haloMode && haloNoise == o.haloNoise &&
-               isBin == o.isBin && isImg == o.isImg && flcSrc == o.flcSrc && findOpen == o.findOpen &&
-               prevImg == o.prevImg && panX == o.panX && panY == o.panY && zoomI == o.zoomI &&
+               isBin == o.isBin && isImg == o.isImg && flcSrc == o.flcSrc && docPrev == o.docPrev && findOpen == o.findOpen &&
+               prevImg == o.prevImg && panX == o.panX && panY == o.panY && zoomI == o.zoomI && mdScroll == o.mdScroll &&
                path == o.path && findQ == o.findQ;
     }
 };
@@ -721,6 +856,19 @@ static float gFlcPanX = 0.0f, gFlcPanY = 0.0f, gFlcZoom = 1.0f;
 static int gFlcGrabX = 0, gFlcGrabY = 0;
 static float gFlcGrabPX = 0.0f, gFlcGrabPY = 0.0f;
 static RECT gFlcToggleRc{};
+// Markdown & SVG live preview state + hover-only top-right toggle
+static bool gDocPreview = false, gPrevHoverZone = false;
+static float gPrevToggleAlpha = 0.0f;
+static RECT gPrevToggleRc{}, gPrevHotZoneRc{};
+static int gMdScroll = 0, gMdWheelAcc = 0;
+static double gMdScrollAnim = 0.0;
+static RECT gMdSbTrack{}, gMdSbThumb{};
+static bool gMdSbDrag = false;
+static bool gSvgPanning = false;
+static float gSvgPanX = 0.0f, gSvgPanY = 0.0f, gSvgZoom = 1.0f;
+static int gSvgGrabX = 0, gSvgGrabY = 0;
+static float gSvgGrabPX = 0.0f, gSvgGrabPY = 0.0f;
+static double gLastAutoReloadSec = 0.0;
 static int gSecDockStartX = 0, gSecDockStartY = 0, gSecDockPreview = 0;
 static std::vector<std::wstring> gOutLines;
 static std::wstring gOutInput, gOutPending;
@@ -2304,7 +2452,16 @@ static inline bool operator<(const Pos &a, const Pos &b) { return a.row < b.row 
 
 struct Snapshot { std::vector<std::wstring> lines; Pos cur, anc; bool dirty = false; };
 
-enum Lang { LANG_PLAIN, LANG_CPP, LANG_PY, LANG_BAT, LANG_PS1, LANG_MD, LANG_FLC, LANG_CMAKE };
+enum Lang
+{
+    LANG_PLAIN, LANG_CPP, LANG_PY, LANG_BAT, LANG_PS1, LANG_MD, LANG_FLC, LANG_CMAKE,
+    LANG_HTML, LANG_CSS, LANG_JS, LANG_JSON, LANG_RC, LANG_OBJC, LANG_GLSL, LANG_HLSL
+};
+static inline bool usesCBlockComments(Lang l)
+{
+    return l == LANG_CPP || l == LANG_OBJC || l == LANG_GLSL || l == LANG_HLSL ||
+           l == LANG_JS || l == LANG_RC || l == LANG_CSS;
+}
 struct Editor
 {
     std::vector<std::wstring> lines = {L""};
@@ -2341,23 +2498,34 @@ static std::wstring fileExtLower(const std::wstring &p)
 static Lang langFromExt(const std::wstring &e)
 {
     if (e.empty() || e == L"cpp" || e == L"cc" || e == L"cxx" || e == L"c" ||
-        e == L"h" || e == L"hpp" || e == L"hxx" || e == L"hh" || e == L"inl" ||
-        e == L"glsl" || e == L"hlsl" || e == L"vert" || e == L"frag") return LANG_CPP;
+        e == L"h" || e == L"hpp" || e == L"hxx" || e == L"hh" || e == L"inl") return LANG_CPP;
+    if (e == L"m" || e == L"mm") return LANG_OBJC;
+    if (e == L"glsl" || e == L"vert" || e == L"frag" || e == L"geom" || e == L"comp" || e == L"tesc" || e == L"tese") return LANG_GLSL;
+    if (e == L"hlsl" || e == L"hlsli" || e == L"fx") return LANG_HLSL;
     if (e == L"py") return LANG_PY;
     if (e == L"bat" || e == L"cmd") return LANG_BAT;
     if (e == L"ps1" || e == L"psm1") return LANG_PS1;
     if (e == L"md" || e == L"markdown") return LANG_MD;
     if (e == L"flc1" || e == L"flc2" || e == L"flc3") return LANG_FLC;
     if (e == L"cmake") return LANG_CMAKE;
+    if (e == L"html" || e == L"htm" || e == L"xhtml" || e == L"xml" || e == L"svg" || e == L"plist") return LANG_HTML;
+    if (e == L"css" || e == L"scss") return LANG_CSS;
+    if (e == L"js" || e == L"mjs" || e == L"cjs" || e == L"jsx" || e == L"ts" || e == L"tsx") return LANG_JS;
+    if (e == L"json" || e == L"jsonc") return LANG_JSON;
+    if (e == L"rc" || e == L"rc2") return LANG_RC;
     return LANG_PLAIN;
 }
 static Lang langFromPath(const std::wstring &p)
 {
     size_t sl = p.find_last_of(L"\\/");
-    std::wstring nm = (sl == std::wstring::npos) ? p : p.substr(sl + 1);
-    if (_wcsicmp(nm.c_str(), L"CMakeLists.txt") == 0) return LANG_CMAKE;
+    std::wstring nm = toLowerW((sl == std::wstring::npos) ? p : p.substr(sl + 1));
+    if (nm == L"cmakelists.txt" || (nm.size() > 9 && nm.compare(nm.size() - 9, 9, L".cmake.in") == 0)) return LANG_CMAKE;
+    if (nm.size() > 9 && nm.compare(nm.size() - 9, 9, L".plist.in") == 0) return LANG_HTML;
     return langFromExt(fileExtLower(p));
 }
+static inline bool isMdDoc() { return !ed.isBinary && ed.lang == LANG_MD; }
+static inline bool isSvgDoc() { return !ed.isBinary && fileExtLower(ed.path) == L"svg"; }
+static inline bool hasDocPreview() { return isMdDoc() || isSvgDoc(); }
 static int flcTypeFromExt(const std::wstring &e)
 {
     if (e == L"flc1") return 1;
@@ -2412,16 +2580,16 @@ static const wchar_t *flcSeedText(int ft)
 }
 static bool isImageExt(const std::wstring &e)
 {
-    return e == L"ico" || e == L"png" || e == L"jpg" || e == L"jpeg" || e == L"bmp" || e == L"gif";
+    return e == L"ico" || e == L"icns" || e == L"png" || e == L"jpg" || e == L"jpeg" || e == L"bmp" || e == L"gif";
 }
 static bool isBinaryExt(const std::wstring &e)
 {
     static constexpr std::wstring_view kBinExts[] = {
         L"7z", L"a", L"avi", L"bin", L"bmp", L"dat", L"db", L"dll",
-        L"exe", L"gif", L"gz", L"ico", L"ilk", L"jpeg", L"jpg", L"lib",
-        L"mkv", L"mp3", L"mp4", L"o", L"obj", L"old", L"otf", L"pdb",
-        L"pdf", L"png", L"rar", L"sys", L"tar", L"tiff", L"ttf", L"wav",
-        L"webp", L"woff", L"woff2", L"zip"
+        L"exe", L"gif", L"gz", L"icns", L"ico", L"ilk", L"jpeg", L"jpg",
+        L"lib", L"mkv", L"mp3", L"mp4", L"o", L"obj", L"old", L"otf",
+        L"pdb", L"pdf", L"png", L"rar", L"sys", L"tar", L"tiff", L"ttf",
+        L"wav", L"webp", L"woff", L"woff2", L"zip"
     };
     return !e.empty() && inSortedList(e, kBinExts);
 }
@@ -2591,9 +2759,79 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
     }
     if (ext == L"cpp" || ext == L"cc" || ext == L"cxx" || ext == L"inl") { drawTag(L"C+", cMain); return; }
     if (ext == L"c") { drawTag(L"C", cMain); return; }
-    if (ext == L"h" || ext == L"hpp" || ext == L"hxx" || ext == L"hh") { drawTag(L"H", cMain); return; }
+    if (ext == L"hpp" || ext == L"hxx" || ext == L"hh") { drawTag(L"H+", cMain); return; }
+    if (ext == L"h") { drawTag(L"H", cMain); return; }
+    if (ext == L"m" || ext == L"mm") { drawTag(L"M", cMain); return; }
+    if (ext == L"js" || ext == L"mjs" || ext == L"cjs" || ext == L"jsx" || ext == L"ts" || ext == L"tsx") { drawTag(L"JS", cMain); return; }
     if (ext == L"py") { drawTag(L"PY", cMain); return; }
     if (ext == L"ttf" || ext == L"otf" || ext == L"woff" || ext == L"woff2") { drawTag(L"Aa", cDim); return; }
+    if (ext == L"svg")
+    {
+        setAA();
+        g.DrawBezier(&pMain, x + sz * 0.14f, y + sz * 0.78f, x + sz * 0.24f, y + sz * 0.18f,
+                     x + sz * 0.76f, y + sz * 0.82f, x + sz * 0.86f, y + sz * 0.22f);
+        g.DrawLine(&pDim, x + sz * 0.24f, y + sz * 0.18f, x + sz * 0.56f, y + sz * 0.18f);
+        setCrisp();
+        SolidBrush bNode(colMain);
+        int ns = std::max(2, (int)lroundf(sz * 0.16f));
+        g.FillRectangle(&bNode, snap(0.14f) - ns / 2, snapy(0.78f) - ns / 2, ns, ns);
+        g.FillRectangle(&bNode, snap(0.86f) - ns / 2, snapy(0.22f) - ns / 2, ns, ns);
+        g.SetSmoothingMode(prevSm);
+        return;
+    }
+    if (ext == L"html" || ext == L"htm" || ext == L"xhtml" || ext == L"xml")
+    {
+        Pen &bp = (ext == L"xml") ? pDim : pMain;
+        setAA();
+        g.DrawLine(&bp, snap(0.32f), snapy(0.30f), snap(0.12f), snapy(0.50f));
+        g.DrawLine(&bp, snap(0.12f), snapy(0.50f), snap(0.32f), snapy(0.70f));
+        g.DrawLine(&bp, snap(0.68f), snapy(0.30f), snap(0.88f), snapy(0.50f));
+        g.DrawLine(&bp, snap(0.88f), snapy(0.50f), snap(0.68f), snapy(0.70f));
+        g.DrawLine(&pDim, snap(0.56f), snapy(0.22f), snap(0.44f), snapy(0.78f));
+        g.SetSmoothingMode(prevSm);
+        return;
+    }
+    if (ext == L"css" || ext == L"scss")
+    {
+        setCrisp();
+        g.DrawLine(&pMain, snap(0.18f), snapy(0.38f), snap(0.84f), snapy(0.38f));
+        g.DrawLine(&pMain, snap(0.16f), snapy(0.62f), snap(0.82f), snapy(0.62f));
+        setAA();
+        g.DrawLine(&pMain, snap(0.40f), snapy(0.18f), snap(0.32f), snapy(0.82f));
+        g.DrawLine(&pMain, snap(0.68f), snapy(0.18f), snap(0.60f), snapy(0.82f));
+        g.SetSmoothingMode(prevSm);
+        return;
+    }
+    if (ext == L"rc" || ext == L"rc2")
+    {
+        int x0 = snap(0.14f), x1 = snap(0.86f), y0 = snapy(0.14f), y1 = snapy(0.86f);
+        int xm = snap(0.50f), ym = snapy(0.50f);
+        SolidBrush bTile(Color(44, GetRValue(cMain), GetGValue(cMain), GetBValue(cMain)));
+        setCrisp();
+        g.FillRectangle(&bTile, x0, y0, xm - x0, ym - y0);
+        g.FillRectangle(&bTile, xm, ym, x1 - xm, y1 - ym);
+        g.DrawRectangle(&pMain, x0, y0, x1 - x0, y1 - y0);
+        g.DrawLine(&pMain, xm, y0, xm, y1);
+        g.DrawLine(&pMain, x0, ym, x1, ym);
+        g.SetSmoothingMode(prevSm);
+        return;
+    }
+    bool isPlistFile = (ext == L"plist" || (nm.size() > 9 && nm.compare(nm.size() - 9, 9, L".plist.in") == 0));
+    if (isPlistFile)
+    {
+        drawDoc(pMain);
+        setCrisp();
+        SolidBrush bDot(colMain);
+        int d = std::max(2, (int)lroundf(sz * 0.12f));
+        g.FillRectangle(&bDot, snap(0.28f), snapy(0.43f), d, d);
+        g.FillRectangle(&bDot, snap(0.28f), snapy(0.60f), d, d);
+        g.FillRectangle(&bDot, snap(0.28f), snapy(0.77f), d, d);
+        g.DrawLine(&pDim, snap(0.46f), snapy(0.46f), snap(0.74f), snapy(0.46f));
+        g.DrawLine(&pDim, snap(0.46f), snapy(0.63f), snap(0.74f), snapy(0.63f));
+        g.DrawLine(&pDim, snap(0.46f), snapy(0.80f), snap(0.66f), snapy(0.80f));
+        g.SetSmoothingMode(prevSm);
+        return;
+    }
     if (ext == L"exe" || ext == L"dll" || ext == L"sys")
     {
         int x0 = snap(0.10f), x1 = snap(0.90f), y0 = snapy(0.16f), y1 = snapy(0.84f), yt = snapy(0.36f);
@@ -2616,7 +2854,7 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
         g.SetSmoothingMode(prevSm);
         return;
     }
-    if (ext == L"png" || ext == L"jpg" || ext == L"jpeg" || ext == L"gif" || ext == L"bmp" || ext == L"webp" || ext == L"ico" || ext == L"svg")
+    if (ext == L"png" || ext == L"jpg" || ext == L"jpeg" || ext == L"gif" || ext == L"bmp" || ext == L"webp" || ext == L"ico" || ext == L"icns")
     {
         int x0 = snap(0.10f), x1 = snap(0.90f), y0 = snapy(0.16f), y1 = snapy(0.84f);
         setCrisp();
@@ -2642,7 +2880,8 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
         g.SetSmoothingMode(prevSm);
         return;
     }
-    if (ext == L"json" || ext == L"ini" || ext == L"cfg" || ext == L"toml" || ext == L"yaml" || ext == L"yml" || ext == L"rc")
+    if (ext == L"json" || ext == L"jsonc") { drawTag(L"{}", cMain); return; }
+    if (ext == L"ini" || ext == L"cfg" || ext == L"toml" || ext == L"yaml" || ext == L"yml")
     {
         drawTag(L"{}", cDim);
         return;
@@ -2657,7 +2896,23 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
         g.SetSmoothingMode(prevSm);
         return;
     }
-    if (ext == L"md" || ext == L"txt" || nm == L"license" || nm == L"readme")
+    if (ext == L"md" || ext == L"markdown")
+    {
+        int x0 = snap(0.10f), x1 = snap(0.90f), y0 = snapy(0.22f), y1 = snapy(0.78f);
+        setCrisp();
+        g.DrawRectangle(&pMain, x0, y0, x1 - x0, y1 - y0);
+        g.DrawLine(&pMain, snap(0.24f), snapy(0.64f), snap(0.24f), snapy(0.36f));
+        g.DrawLine(&pMain, snap(0.50f), snapy(0.64f), snap(0.50f), snapy(0.36f));
+        g.DrawLine(&pMain, snap(0.70f), snapy(0.36f), snap(0.70f), snapy(0.64f));
+        setAA();
+        g.DrawLine(&pMain, snap(0.24f), snapy(0.36f), snap(0.37f), snapy(0.54f));
+        g.DrawLine(&pMain, snap(0.37f), snapy(0.54f), snap(0.50f), snapy(0.36f));
+        g.DrawLine(&pDim, snap(0.62f), snapy(0.54f), snap(0.70f), snapy(0.64f));
+        g.DrawLine(&pDim, snap(0.70f), snapy(0.64f), snap(0.78f), snapy(0.54f));
+        g.SetSmoothingMode(prevSm);
+        return;
+    }
+    if (ext == L"txt" || nm == L"license" || nm == L"readme")
     {
         drawDoc(pMain);
         setCrisp();
@@ -2954,7 +3209,7 @@ struct BufSlot
     Pos cur, anc;
     double scrollY = 0, targetScrollY = 0, scrollX = 0;
     std::vector<Snapshot> undo, redo;
-    bool dirty = false, isBinary = false, isImage = false, isCpp = false, flcSource = false;
+    bool dirty = false, isBinary = false, isImage = false, isCpp = false, flcSource = false, docPreview = false;
     Lang lang = LANG_PLAIN;
     int flcType = 0;
     long long fileSizeBytes = 0;
@@ -3071,7 +3326,7 @@ static void saveActiveToCache()
     s.path = ed.path; s.lines = ed.lines; s.cur = ed.cur; s.anc = ed.anc;
     s.scrollY = ed.scrollY; s.targetScrollY = ed.targetScrollY; s.scrollX = ed.scrollX;
     s.undo = ed.undo; s.redo = ed.redo; s.dirty = ed.dirty;
-    s.isBinary = ed.isBinary; s.isImage = ed.isImage; s.isCpp = ed.isCpp; s.flcSource = gFlcSource;
+    s.isBinary = ed.isBinary; s.isImage = ed.isImage; s.isCpp = ed.isCpp; s.flcSource = gFlcSource; s.docPreview = gDocPreview;
     s.lang = ed.lang; s.flcType = ed.flcType; s.fileSizeBytes = ed.fileSizeBytes; s.diskMtime = ed.diskMtime;
     int idx = findBufSlot(ed.path);
     if (idx >= 0) gBufCache.erase(gBufCache.begin() + idx);
@@ -3107,6 +3362,8 @@ static bool restoreFromCache(const std::wstring &p)
     ed.lang = s.lang; ed.flcType = s.flcType; ed.fileSizeBytes = s.fileSizeBytes; ed.diskMtime = s.diskMtime;
     ed.blockCacheValid = false; ed.blockAt.clear();
     gFlcSource = s.flcSource; gFlcPanX = gFlcPanY = 0.0f; gFlcZoom = 1.0f;
+    gDocPreview = s.docPreview; gMdScroll = 0; gMdScrollAnim = 0.0; gPrevToggleAlpha = 0.0f; gPrevHoverZone = false;
+    gSvgPanX = gSvgPanY = 0.0f; gSvgZoom = 1.0f;
     gCaretLeadX = gCaretTrailX = gCaretLeadY = gCaretTrailY = -1.0f;
     gVisValid = false; gEdVer++; gRecoveredNotice = false;
     gSecFocus = 0;
@@ -3301,8 +3558,176 @@ static void loadFileByPath(const std::wstring &p, bool cacheCurrent = true)
     ed.flcType = flcTypeFromExt(ext);
     ed.isCpp = (ed.lang == LANG_CPP);
     gFlcSource = false; gFlcPanX = gFlcPanY = 0.0f; gFlcZoom = 1.0f;
+    gDocPreview = false; gMdScroll = 0; gMdScrollAnim = 0.0; gPrevToggleAlpha = 0.0f; gPrevHoverZone = false;
+    gSvgPanX = gSvgPanY = 0.0f; gSvgZoom = 1.0f;
     gCaretLeadX = gCaretTrailX = gCaretLeadY = gCaretTrailY = -1.0f;
 
+    if (ext == L"icns")
+    {
+        in.close();
+        auto be32 = [](const uint8_t *q) -> uint32_t {
+            return ((uint32_t)q[0] << 24) | ((uint32_t)q[1] << 16) | ((uint32_t)q[2] << 8) | q[3];
+        };
+        auto decodePackBits = [](const uint8_t *src, size_t len, size_t want) -> std::vector<uint8_t> {
+            std::vector<uint8_t> out;
+            out.reserve(want);
+            size_t i = 0;
+            while (i < len && out.size() < want)
+            {
+                uint8_t ctrl = src[i++];
+                if (ctrl < 128)
+                {
+                    size_t cnt = (size_t)ctrl + 1;
+                    if (i + cnt > len) break;
+                    size_t take = std::min(cnt, want - out.size());
+                    out.insert(out.end(), src + i, src + i + take);
+                    i += cnt;
+                }
+                else
+                {
+                    size_t cnt = (size_t)ctrl - 125;
+                    if (i >= len) break;
+                    uint8_t val = src[i++];
+                    size_t take = std::min(cnt, want - out.size());
+                    out.insert(out.end(), take, val);
+                }
+            }
+            return out;
+        };
+        std::vector<uint8_t> buf;
+        if (fsz >= 8 && fsz <= 64LL * 1024 * 1024)
+        {
+            std::ifstream fi(p.c_str(), std::ios::binary);
+            if (fi)
+            {
+                buf.resize((size_t)fsz);
+                if (!fi.read((char *)buf.data(), (std::streamsize)fsz)) buf.clear();
+            }
+        }
+        std::unique_ptr<Bitmap> bestBmp;
+        int bestW = 0, bestH = 0;
+        if (buf.size() >= 8 && memcmp(buf.data(), "icns", 4) == 0)
+        {
+            uint32_t total = std::min<uint32_t>(be32(buf.data() + 4), (uint32_t)buf.size());
+            static HMODULE sOle = LoadLibraryW(L"ole32.dll");
+            using CreateStreamFn = HRESULT(WINAPI *)(HGLOBAL, BOOL, IStream **);
+            CreateStreamFn createStream = nullptr;
+            if (sOle)
+            {
+                FARPROC fp = GetProcAddress(sOle, "CreateStreamOnHGlobal");
+                if (fp) memcpy(&createStream, &fp, sizeof(createStream));
+            }
+            struct RawIcon { int dim = 0; const uint8_t *rgb = nullptr; size_t rgbLen = 0; const uint8_t *mask = nullptr; size_t maskLen = 0; };
+            RawIcon raws[4] = {{128}, {48}, {32}, {16}};
+            static const char *rgbTags[4]  = {"it32", "ih32", "il32", "is32"};
+            static const char *maskTags[4] = {"t8mk", "h8mk", "l8mk", "s8mk"};
+            size_t off = 8;
+            while (off + 8 <= total)
+            {
+                const uint8_t *tag = buf.data() + off;
+                uint32_t csz = be32(buf.data() + off + 4);
+                if (csz < 8 || off + csz > total) break;
+                const uint8_t *pay = buf.data() + off + 8;
+                size_t plen = (size_t)csz - 8;
+                static const uint8_t pngSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+                if (plen >= 24 && memcmp(pay, pngSig, 8) == 0 && createStream)
+                {
+                    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, plen);
+                    if (hg)
+                    {
+                        void *dst = GlobalLock(hg);
+                        if (dst)
+                        {
+                            memcpy(dst, pay, plen);
+                            GlobalUnlock(hg);
+                            IStream *stm = nullptr;
+                            if (SUCCEEDED(createStream(hg, TRUE, &stm)) && stm)
+                            {
+                                std::unique_ptr<Bitmap> bm(Bitmap::FromStream(stm));
+                                stm->Release();
+                                if (bm && bm->GetLastStatus() == Ok)
+                                {
+                                    int bw = (int)bm->GetWidth(), bh = (int)bm->GetHeight();
+                                    if (bw * bh > bestW * bestH)
+                                    {
+                                        auto copy = std::make_unique<Bitmap>(bw, bh, PixelFormat32bppPARGB);
+                                        if (copy && copy->GetLastStatus() == Ok)
+                                        {
+                                            Graphics cg(copy.get());
+                                            cg.DrawImage(bm.get(), 0, 0, bw, bh);
+                                            bestBmp = std::move(copy); bestW = bw; bestH = bh;
+                                        }
+                                    }
+                                }
+                            }
+                            else GlobalFree(hg);
+                        }
+                        else GlobalFree(hg);
+                    }
+                }
+                else
+                {
+                    for (int k = 0; k < 4; k++)
+                    {
+                        if (memcmp(tag, rgbTags[k], 4) == 0) { raws[k].rgb = pay; raws[k].rgbLen = plen; }
+                        else if (memcmp(tag, maskTags[k], 4) == 0) { raws[k].mask = pay; raws[k].maskLen = plen; }
+                    }
+                }
+                off += csz;
+            }
+            if (!bestBmp)
+            {
+                for (int k = 0; k < 4; k++)
+                {
+                    if (!raws[k].rgb || raws[k].rgbLen == 0) continue;
+                    int dim = raws[k].dim;
+                    size_t npx = (size_t)dim * (size_t)dim;
+                    const uint8_t *rp = raws[k].rgb;
+                    size_t rl = raws[k].rgbLen;
+                    if (k == 0 && rl > 4 && be32(rp) == 0) { rp += 4; rl -= 4; }
+                    std::vector<uint8_t> rgb = (rl == npx * 3) ? std::vector<uint8_t>(rp, rp + rl) : decodePackBits(rp, rl, npx * 3);
+                    if (rgb.size() < npx * 3) continue;
+                    auto bm = std::make_unique<Bitmap>(dim, dim, PixelFormat32bppPARGB);
+                    BitmapData bd{};
+                    Rect lockRc(0, 0, dim, dim);
+                    if (bm && bm->LockBits(&lockRc, ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok)
+                    {
+                        for (int py = 0; py < dim; py++)
+                        {
+                            uint8_t *row = (uint8_t *)bd.Scan0 + py * bd.Stride;
+                            for (int px = 0; px < dim; px++)
+                            {
+                                size_t idx = (size_t)py * dim + px;
+                                uint8_t r8 = rgb[idx], g8 = rgb[npx + idx], b8 = rgb[npx * 2 + idx];
+                                uint8_t a8 = (raws[k].mask && idx < raws[k].maskLen) ? raws[k].mask[idx] : 255;
+                                row[px * 4 + 0] = (uint8_t)((b8 * a8 + 127) / 255);
+                                row[px * 4 + 1] = (uint8_t)((g8 * a8 + 127) / 255);
+                                row[px * 4 + 2] = (uint8_t)((r8 * a8 + 127) / 255);
+                                row[px * 4 + 3] = a8;
+                            }
+                        }
+                        bm->UnlockBits(&bd);
+                        bestBmp = std::move(bm); bestW = dim; bestH = dim;
+                        break;
+                    }
+                }
+            }
+        }
+        if (bestBmp)
+        {
+            gPreviewW = bestW; gPreviewH = bestH;
+            gPreviewImg = std::move(bestBmp);
+            ed.isImage = true;
+            ed.isBinary = true;
+            ed.binReason.clear();
+            ed.lines = {L""};
+            return;
+        }
+        ed.isBinary = true;
+        ed.binReason = L"ICNS preview unavailable";
+        ed.lines = {L""};
+        return;
+    }
     if (isImageExt(ext))
     {
         in.close();
@@ -3823,15 +4248,27 @@ static std::wstring wordBeforeCursor()
     return ln.substr(i, ed.cur.col - i);
 }
 
+static int activeSnipGroup()
+{
+    if (ed.lang == LANG_CPP) return SNIP_CPP;
+    if (ed.lang == LANG_OBJC) return SNIP_OBJC;
+    if (ed.lang == LANG_GLSL) return SNIP_GLSL;
+    if (ed.lang == LANG_HLSL) return SNIP_HLSL;
+    if (ed.lang == LANG_MD) return SNIP_MD;
+    if (isSvgDoc()) return SNIP_SVG;
+    return -1;
+}
 static void updateAutocomplete()
 {
-    if (!ed.isCpp) { ed.acOpen = false; ed.acList.clear(); return; }
+    int grp = activeSnipGroup();
+    if (grp < 0) { ed.acOpen = false; ed.acList.clear(); return; }
     std::wstring w = wordBeforeCursor();
     ed.acList.clear();
     if (w.empty()) { ed.acOpen = false; return; }
     std::wstring lo = toLowerW(w);
     for (const auto &s : builtinSnippets())
     {
+        if (s.group != grp && !(grp == SNIP_OBJC && s.group == SNIP_CPP)) continue;
         std::wstring_view tr(s.trigger);
         if (tr.size() >= lo.size() && tr.substr(0, lo.size()) == lo)
             ed.acList.push_back(&s);
@@ -4164,6 +4601,7 @@ static bool saveFile(bool forceAs)
     ed.isCpp = (ed.lang == LANG_CPP);
     ed.fileSizeBytes = savedBytes;
     ed.diskMtime = fileMtime(p);
+    if (!hasDocPreview()) gDocPreview = false;
     ed.blockCacheValid = false;
     ed.dirty = false; ed.acOpen = false; ed.acList.clear();
     gEdVer++;
@@ -4206,6 +4644,8 @@ static bool newEmptyBuffer()
     ed.fileSizeBytes = 0;
     ed.diskMtime = 0;
     gFlcSource = false; gFlcPanX = gFlcPanY = 0.0f; gFlcZoom = 1.0f;
+    gDocPreview = false; gMdScroll = 0; gMdScrollAnim = 0.0; gPrevToggleAlpha = 0.0f; gPrevHoverZone = false;
+    gSvgPanX = gSvgPanY = 0.0f; gSvgZoom = 1.0f;
     gCaretLeadX = gCaretTrailX = gCaretLeadY = gCaretTrailY = -1.0f;
     gVisValid = false;
     gEdVer++;
@@ -4244,6 +4684,7 @@ static void toggleComment()
         r0 = a.row; r1 = b.row;
         if (b.row > a.row && b.col == 0) r1--;
     }
+    if (ed.lang == LANG_MD || ed.lang == LANG_HTML || ed.lang == LANG_JSON || ed.lang == LANG_CSS) return;
     const wchar_t *pfx = (ed.lang == LANG_PY || ed.lang == LANG_PS1 || ed.lang == LANG_CMAKE) ? L"#" : (ed.lang == LANG_BAT ? L"::" : L"//");
     size_t plen = wcslen(pfx);
     bool addComment = false;
@@ -4715,6 +5156,56 @@ static constexpr std::wstring_view CMAKE_CONST[] = {
     L"STATUS", L"STREQUAL", L"STRGREATER", L"STRING", L"STRLESS", L"TARGET", L"TARGETS", L"TRUE",
     L"VERSION", L"WARNING"
 };
+static constexpr std::wstring_view JS_KW[] = {
+    L"async", L"await", L"break", L"case", L"catch", L"class", L"const", L"continue",
+    L"debugger", L"default", L"delete", L"do", L"else", L"export", L"extends", L"false",
+    L"finally", L"for", L"function", L"if", L"import", L"in", L"instanceof", L"let",
+    L"new", L"null", L"of", L"return", L"static", L"super", L"switch", L"this",
+    L"throw", L"true", L"try", L"typeof", L"undefined", L"var", L"void", L"while",
+    L"yield"
+};
+static constexpr std::wstring_view JS_TYPES[] = {
+    L"Array", L"BigInt", L"Boolean", L"Date", L"Error", L"JSON", L"Map", L"Math",
+    L"Number", L"Object", L"Promise", L"RegExp", L"Set", L"String", L"Symbol",
+    L"console", L"document", L"globalThis", L"window"
+};
+static constexpr std::wstring_view OBJC_KW[] = {
+    L"BOOL", L"NO", L"Nil", L"YES", L"assign", L"atomic", L"copy", L"id",
+    L"instancetype", L"nil", L"nonatomic", L"nonnull", L"nullable", L"readonly",
+    L"readwrite", L"retain", L"self", L"strong", L"super", L"weak"
+};
+static constexpr std::wstring_view GLSL_KW[] = {
+    L"attribute", L"centroid", L"discard", L"flat", L"highp", L"in", L"inout", L"layout",
+    L"lowp", L"mediump", L"noperspective", L"out", L"patch", L"precision", L"sample",
+    L"smooth", L"subroutine", L"uniform", L"varying"
+};
+static constexpr std::wstring_view GLSL_TYPES[] = {
+    L"bvec2", L"bvec3", L"bvec4", L"dvec2", L"dvec3", L"dvec4", L"image2D",
+    L"ivec2", L"ivec3", L"ivec4", L"mat2", L"mat3", L"mat4",
+    L"sampler2D", L"sampler2DArray", L"sampler3D", L"samplerCube", L"uint",
+    L"uvec2", L"uvec3", L"uvec4", L"vec2", L"vec3", L"vec4"
+};
+static constexpr std::wstring_view HLSL_KW[] = {
+    L"cbuffer", L"clip", L"column_major", L"discard", L"groupshared", L"in", L"inout",
+    L"linear", L"nointerpolation", L"noperspective", L"out", L"packoffset", L"register",
+    L"row_major", L"tbuffer", L"unorm"
+};
+static constexpr std::wstring_view HLSL_TYPES[] = {
+    L"RWStructuredBuffer", L"RWTexture2D", L"SamplerComparisonState", L"SamplerState",
+    L"StructuredBuffer", L"Texture2D", L"Texture2DArray", L"Texture3D", L"TextureCube",
+    L"bool2", L"bool3", L"bool4", L"float2", L"float2x2", L"float3", L"float3x3",
+    L"float4", L"float4x4", L"half", L"half2", L"half3", L"half4",
+    L"int2", L"int3", L"int4", L"uint", L"uint2", L"uint3", L"uint4"
+};
+static constexpr std::wstring_view RC_KW[] = {
+    L"ACCELERATORS", L"AUTOCHECKBOX", L"BEGIN", L"BITMAP", L"BLOCK", L"CAPTION",
+    L"CHECKBOX", L"CLASS", L"COMBOBOX", L"CONTROL", L"CTEXT", L"CURSOR",
+    L"DEFPUSHBUTTON", L"DIALOG", L"DIALOGEX", L"DISCARDABLE", L"EDITTEXT", L"END",
+    L"EXSTYLE", L"FILEFLAGS", L"FILEFLAGSMASK", L"FILEOS", L"FILESUBTYPE", L"FILETYPE",
+    L"FILEVERSION", L"FONT", L"GROUPBOX", L"ICON", L"LANGUAGE", L"LISTBOX", L"LTEXT",
+    L"MENU", L"MENUITEM", L"POPUP", L"PRODUCTVERSION", L"PUSHBUTTON", L"RADIOBUTTON",
+    L"RCDATA", L"RTEXT", L"SEPARATOR", L"STRINGTABLE", L"STYLE", L"VALUE", L"VERSIONINFO"
+};
 static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const ThemeColors &t, int clipLeft, int clipRight, Lang lang)
 {
     int x = x0;
@@ -4753,20 +5244,142 @@ static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const 
     {
         if (fn != std::wstring::npos && ln[fn] == L'#') { emit(0, n, t.keyword); return; }
         if (fn != std::wstring::npos && ln[fn] == L'>') { emit(0, n, t.comment); return; }
-        if (fn != std::wstring::npos && (ln.compare(fn, 3, L"---") == 0 || ln.compare(fn, 3, L"```") == 0)) { emit(0, n, t.muted); return; }
-        if (fn != std::wstring::npos && ((ln[fn] == L'-' || ln[fn] == L'*') && fn + 1 < n && ln[fn + 1] == L' '))
-        { emit(0, fn + 1, t.preproc); i = fn + 1; }
+        if (fn != std::wstring::npos && (ln.compare(fn, 3, L"---") == 0 || ln.compare(fn, 3, L"***") == 0 || ln.compare(fn, 3, L"___") == 0 || ln.compare(fn, 3, L"```") == 0))
+        { emit(0, n, t.muted); return; }
+        if (fn != std::wstring::npos && ((ln[fn] == L'-' || ln[fn] == L'*' || ln[fn] == L'+') && fn + 1 < n && ln[fn + 1] == L' '))
+        {
+            emit(0, fn + 1, t.preproc); i = fn + 1;
+            if (i + 4 <= n && (ln.compare(i, 4, L" [ ]") == 0 || ln.compare(i, 4, L" [x]") == 0 || ln.compare(i, 4, L" [X]") == 0))
+            { emit(i, i + 4, t.type); i += 4; }
+        }
+        else if (fn != std::wstring::npos && iswdigit(ln[fn]))
+        {
+            size_t k = fn; while (k < n && iswdigit(ln[k])) k++;
+            if (k + 1 < n && ln[k] == L'.' && ln[k + 1] == L' ') { emit(0, k + 1, t.preproc); i = k + 1; }
+        }
         while (i < n && x <= clipRight)
         {
             wchar_t c = ln[i];
             if (c == L'`') { size_t e = ln.find(L'`', i + 1); size_t k = (e == std::wstring::npos) ? n : e + 1; emit(i, k, t.string); i = k; continue; }
             if (c == L'*' && i + 1 < n && ln[i + 1] == L'*') { size_t e = ln.find(L"**", i + 2); size_t k = (e == std::wstring::npos) ? n : e + 2; emit(i, k, t.type); i = k; continue; }
-            if (c == L'<') { size_t e = ln.find(L'>', i + 1); if (e != std::wstring::npos) { emit(i, e + 1, t.preproc); i = e + 1; continue; } }
-            if (c == L'[') { size_t e = ln.find(L']', i + 1); if (e != std::wstring::npos) { emit(i, e + 1, t.func); i = e + 1; continue; } }
+            if (c == L'~' && i + 1 < n && ln[i + 1] == L'~') { size_t e = ln.find(L"~~", i + 2); size_t k = (e == std::wstring::npos) ? n : e + 2; emit(i, k, t.muted); i = k; continue; }
+            if (c == L'*' && i + 1 < n && !iswspace(ln[i + 1])) { size_t e = ln.find(L'*', i + 1); if (e != std::wstring::npos) { emit(i, e + 1, t.type); i = e + 1; continue; } }
+            if (c == L'<' ) { size_t e = ln.find(L'>', i + 1); if (e != std::wstring::npos) { emit(i, e + 1, t.preproc); i = e + 1; continue; } }
+            if (c == L'[' || (c == L'!' && i + 1 < n && ln[i + 1] == L'['))
+            {
+                size_t e = ln.find(L']', i + 1);
+                if (e != std::wstring::npos) { emit(i, e + 1, t.func); i = e + 1; continue; }
+            }
             if (c == L'(' && i > 0 && ln[i - 1] == L']') { size_t e = ln.find(L')', i + 1); if (e != std::wstring::npos) { emit(i, e + 1, t.string); i = e + 1; continue; } }
+            if (c == L'|') { emit(i, i + 1, t.op); i++; continue; }
             size_t k = i + 1;
-            while (k < n && !wcschr(L"`*<[", ln[k]) && !(ln[k] == L'(' && k > 0 && ln[k - 1] == L']')) k++;
+            while (k < n && !wcschr(L"`*~<[|!", ln[k]) && !(ln[k] == L'(' && k > 0 && ln[k - 1] == L']')) k++;
             emit(i, k, t.text); i = k;
+        }
+        return;
+    }
+    if (lang == LANG_HTML) // HTML, XML, SVG, plist, .plist.in
+    {
+        while (i < n && x <= clipRight)
+        {
+            wchar_t c = ln[i];
+            if (c == L'<' && i + 3 < n && ln.compare(i, 4, L"<!--") == 0)
+            {
+                size_t e = ln.find(L"-->", i + 4);
+                size_t k = (e == std::wstring::npos) ? n : e + 3;
+                emit(i, k, t.comment); i = k; continue;
+            }
+            if (c == L'<')
+            {
+                size_t k = i + 1;
+                if (k < n && (ln[k] == L'/' || ln[k] == L'?' || ln[k] == L'!')) k++;
+                size_t nmStart = k;
+                while (k < n && (iswalnum(ln[k]) || ln[k] == L'_' || ln[k] == L'-' || ln[k] == L':' || ln[k] == L'.')) k++;
+                emit(i, i + 1, t.op);
+                if (nmStart > i + 1) emit(i + 1, nmStart, t.preproc);
+                if (k > nmStart) emit(nmStart, k, (i + 1 < n && (ln[i + 1] == L'?' || ln[i + 1] == L'!')) ? t.preproc : t.keyword);
+                i = k;
+                while (i < n && x <= clipRight)
+                {
+                    wchar_t ac = ln[i];
+                    if (ac == L'>') { emit(i, i + 1, t.op); i++; break; }
+                    if ((ac == L'/' || ac == L'?') && i + 1 < n && ln[i + 1] == L'>') { emit(i, i + 2, t.op); i += 2; break; }
+                    if (ac == L'"' || ac == L'\'')
+                    {
+                        size_t s = i + 1;
+                        while (s < n && ln[s] != ac) s++;
+                        if (s < n) s++;
+                        emit(i, s, t.string); i = s; continue;
+                    }
+                    if (ac == L'@')
+                    {
+                        size_t e = ln.find(L'@', i + 1);
+                        if (e != std::wstring::npos && e > i + 1 && e - i < 48) { emit(i, e + 1, t.preproc); i = e + 1; continue; }
+                    }
+                    if (iswalpha(ac) || ac == L'_' || ac == L':')
+                    {
+                        size_t e = i + 1;
+                        while (e < n && (iswalnum(ln[e]) || ln[e] == L'_' || ln[e] == L'-' || ln[e] == L':' || ln[e] == L'.')) e++;
+                        emit(i, e, t.type); i = e; continue;
+                    }
+                    if (ac == L'=') { emit(i, i + 1, t.op); i++; continue; }
+                    emit(i, i + 1, t.text); i++;
+                }
+                continue;
+            }
+            if (c == L'@')
+            {
+                size_t e = ln.find(L'@', i + 1);
+                if (e != std::wstring::npos && e > i + 1 && e - i < 48)
+                {
+                    bool okVar = true;
+                    for (size_t q = i + 1; q < e; q++) if (!iswalnum(ln[q]) && ln[q] != L'_') { okVar = false; break; }
+                    if (okVar) { emit(i, e + 1, t.preproc); i = e + 1; continue; }
+                }
+            }
+            if (c == L'&')
+            {
+                size_t e = ln.find(L';', i + 1);
+                if (e != std::wstring::npos && e - i <= 10) { emit(i, e + 1, t.number); i = e + 1; continue; }
+            }
+            size_t k = i + 1;
+            while (k < n && ln[k] != L'<' && ln[k] != L'@' && ln[k] != L'&') k++;
+            emit(i, k, t.text); i = k;
+        }
+        return;
+    }
+    if (lang == LANG_JSON)
+    {
+        while (i < n && x <= clipRight)
+        {
+            wchar_t c = ln[i];
+            if (c == L'/' && i + 1 < n && ln[i + 1] == L'/') { emit(i, n, t.comment); return; }
+            if (c == L'"')
+            {
+                size_t k = i + 1;
+                while (k < n && ln[k] != L'"') { if (ln[k] == L'\\' && k + 1 < n) k++; k++; }
+                if (k < n) k++;
+                size_t after = k;
+                while (after < n && iswspace(ln[after])) after++;
+                emit(i, k, (after < n && ln[after] == L':') ? t.type : t.string);
+                i = k; continue;
+            }
+            if (iswdigit(c) || (c == L'-' && i + 1 < n && iswdigit(ln[i + 1])))
+            {
+                size_t k = i + 1;
+                while (k < n && (iswalnum(ln[k]) || ln[k] == L'.' || ln[k] == L'+' || ln[k] == L'-')) k++;
+                emit(i, k, t.number); i = k; continue;
+            }
+            if (iswalpha(c))
+            {
+                size_t k = i + 1;
+                while (k < n && iswalpha(ln[k])) k++;
+                std::wstring_view w(ln.data() + i, k - i);
+                emit(i, k, (w == L"true" || w == L"false" || w == L"null") ? t.keyword : t.text);
+                i = k; continue;
+            }
+            emit(i, i + 1, wcschr(L"{}[]:,", c) ? t.op : t.text);
+            i++;
         }
         return;
     }
@@ -4780,6 +5393,16 @@ static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const 
     {
         wchar_t c = ln[i];
         if ((lang == LANG_PY || lang == LANG_PS1 || lang == LANG_CMAKE) && c == L'#') { emit(i, n, t.comment); return; }
+        if (lang == LANG_CMAKE && c == L'@')
+        {
+            size_t e = ln.find(L'@', i + 1);
+            if (e != std::wstring::npos && e > i + 1 && e - i < 64)
+            {
+                bool okVar = true;
+                for (size_t q = i + 1; q < e; q++) if (!iswalnum(ln[q]) && ln[q] != L'_') { okVar = false; break; }
+                if (okVar) { emit(i, e + 1, t.preproc); i = e + 1; continue; }
+            }
+        }
         if (lang == LANG_CMAKE && c == L'$')
         {
             size_t br = ln.find(L'{', i + 1);
@@ -4834,7 +5457,7 @@ static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const 
         i++;
     }
 }
-static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, const ThemeColors &t, bool &inBlockComment, int clipLeft, int clipRight)
+static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, const ThemeColors &t, bool &inBlockComment, int clipLeft, int clipRight, Lang lang = LANG_CPP)
 {
     int x = x0;
     size_t i = 0, n = ln.size();
@@ -4861,17 +5484,16 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
         inBlockComment = false;
     }
 
-    // Leading preprocessor directive
+    // Leading preprocessor directive (C/C++/ObjC/GLSL/HLSL/RC)
     size_t firstNon = ln.find_first_not_of(L" \t");
-    if (firstNon != std::wstring::npos && ln[firstNon] == L'#' && i == 0)
+    if (lang != LANG_JS && lang != LANG_CSS && firstNon != std::wstring::npos && ln[firstNon] == L'#' && i == 0)
     {
         emit(0, firstNon, t.text);
         size_t k = firstNon + 1;
         while (k < n && iswalpha(ln[k])) k++;
         emit(firstNon, k, t.preproc);
         i = k;
-        // color <header> if #include
-        if (ln.compare(firstNon, k - firstNon, L"#include") == 0)
+        if (ln.compare(firstNon, k - firstNon, L"#include") == 0 || ln.compare(firstNon, k - firstNon, L"#import") == 0)
         {
             size_t lt = ln.find(L'<', i);
             size_t gt = (lt != std::wstring::npos) ? ln.find(L'>', lt) : std::wstring::npos;
@@ -4887,7 +5509,7 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
     while (i < n && x <= clipRight)
     {
         wchar_t c = ln[i];
-        if (c == L'/' && i + 1 < n && ln[i + 1] == L'/') { emit(i, n, t.comment); return; }
+        if (lang != LANG_CSS && c == L'/' && i + 1 < n && ln[i + 1] == L'/') { emit(i, n, t.comment); return; }
         if (c == L'/' && i + 1 < n && ln[i + 1] == L'*')
         {
             size_t end = ln.find(L"*/", i + 2);
@@ -4896,7 +5518,32 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
             i = end + 2;
             continue;
         }
-        if (c == L'"' || c == L'\'')
+        if (lang == LANG_OBJC && c == L'@')
+        {
+            if (i + 1 < n && ln[i + 1] == L'"')
+            {
+                size_t k = i + 2;
+                while (k < n && ln[k] != L'"') { if (ln[k] == L'\\' && k + 1 < n) k++; k++; }
+                if (k < n) k++;
+                emit(i, k, t.string); i = k; continue;
+            }
+            size_t k = i + 1;
+            while (k < n && (iswalnum(ln[k]) || ln[k] == L'_')) k++;
+            emit(i, k, (k > i + 1) ? t.keyword : t.op); i = k; continue;
+        }
+        if (lang == LANG_CSS && c == L'@' && i + 1 < n && iswalpha(ln[i + 1]))
+        {
+            size_t k = i + 1;
+            while (k < n && (iswalnum(ln[k]) || ln[k] == L'-' || ln[k] == L'_')) k++;
+            emit(i, k, t.preproc); i = k; continue;
+        }
+        if (lang == LANG_CSS && c == L'#' && i + 1 < n && iswxdigit(ln[i + 1]))
+        {
+            size_t k = i + 1;
+            while (k < n && iswxdigit(ln[k])) k++;
+            emit(i, k, (k - i <= 9) ? t.number : t.func); i = k; continue;
+        }
+        if (c == L'"' || c == L'\'' || (lang == LANG_JS && c == L'`'))
         {
             size_t k = i + 1;
             while (k < n && ln[k] != c) { if (ln[k] == L'\\' && k + 1 < n) k++; k++; }
@@ -4908,7 +5555,7 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
         if (iswdigit(c))
         {
             size_t k = i + 1;
-            while (k < n && (iswalnum(ln[k]) || ln[k] == L'.' || ln[k] == L'\'')) k++;
+            while (k < n && (iswalnum(ln[k]) || ln[k] == L'.' || (lang == LANG_CSS && ln[k] == L'%') || (lang != LANG_CSS && ln[k] == L'\''))) k++;
             emit(i, k, t.number);
             i = k;
             continue;
@@ -4916,12 +5563,39 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
         if (iswalpha(c) || c == L'_')
         {
             size_t k = i + 1;
-            while (k < n && (iswalnum(ln[k]) || ln[k] == L'_')) k++;
+            while (k < n && (iswalnum(ln[k]) || ln[k] == L'_' || (lang == LANG_CSS && ln[k] == L'-'))) k++;
             std::wstring_view word(ln.data() + i, k - i);
             COLORREF col = t.text;
-            if (inSortedList(word, CPP_KW)) col = t.keyword;
-            else if (inSortedList(word, CPP_TYPES)) col = t.type;
-            else if (k < n && ln[k] == L'(') col = t.func;
+            if (lang == LANG_JS)
+            {
+                if (inSortedList(word, JS_KW)) col = t.keyword;
+                else if (inSortedList(word, JS_TYPES)) col = t.type;
+                else if (k < n && ln[k] == L'(') col = t.func;
+            }
+            else if (lang == LANG_CSS)
+            {
+                size_t af = k; while (af < n && iswspace(ln[af])) af++;
+                if (af < n && ln[af] == L':') col = t.type;
+                else if (k < n && ln[k] == L'(') col = t.func;
+                else if (word.size() > 2 && word[0] == L'-' && word[1] == L'-') col = t.preproc;
+            }
+            else if (lang == LANG_RC)
+            {
+                if (inSortedList(word, RC_KW)) col = t.keyword;
+                else if (inSortedList(word, CPP_KW)) col = t.keyword;
+                else if (k < n && ln[k] == L'(') col = t.func;
+            }
+            else
+            {
+                if (inSortedList(word, CPP_KW)) col = t.keyword;
+                else if (inSortedList(word, CPP_TYPES)) col = t.type;
+                else if (lang == LANG_OBJC && (inSortedList(word, OBJC_KW) || (word.size() > 2 && word.substr(0, 2) == L"NS"))) col = (word.size() > 2 && word.substr(0, 2) == L"NS") ? t.type : t.keyword;
+                else if (lang == LANG_GLSL && inSortedList(word, GLSL_KW)) col = t.keyword;
+                else if (lang == LANG_GLSL && (inSortedList(word, GLSL_TYPES) || (word.size() > 3 && word.substr(0, 3) == L"gl_"))) col = t.type;
+                else if (lang == LANG_HLSL && inSortedList(word, HLSL_KW)) col = t.keyword;
+                else if (lang == LANG_HLSL && (inSortedList(word, HLSL_TYPES) || (word.size() > 3 && word.substr(0, 3) == L"SV_"))) col = t.type;
+                else if (k < n && ln[k] == L'(') col = t.func;
+            }
             emit(i, k, col);
             i = k;
             continue;
@@ -4963,6 +5637,1071 @@ static void drawArrowTip(Graphics &g, Pen &pen, Brush *fillBr, float x, float y,
     if (fillBr) g.FillPolygon(fillBr, pts, 3);
     g.DrawPolygon(&pen, pts, 3);
 }
+// ---------------------------------------------------------------------------
+// Superfast Cached Markdown & SVG Previewers + Auto-Reload
+// ---------------------------------------------------------------------------
+enum MdKind : uint8_t { MD_H, MD_P, MD_QUOTE, MD_CODE, MD_LIST, MD_HR, MD_TABLE };
+struct MdBlock
+{
+    MdKind kind = MD_P;
+    int level = 0; // heading 1..6, list indent depth
+    int taskState = -1; // -1=none, 0=[ ], 1=[x]
+    std::wstring marker; // bullet/number prefix, code lang
+    std::vector<std::wstring> lines; // text/code lines
+    std::vector<std::vector<std::wstring>> rows; // table cells
+};
+static uint64_t gMdParsedVer = 0;
+static std::wstring gMdParsedPath;
+static std::vector<MdBlock> gMdBlocks;
+static int gMdTotalH = 0;
+static int gMdFontPtBuilt = 0, gMdDpiBuilt = 0;
+static HFONT gMdHFonts[6]{}, gMdItalicFont = NULL, gMdBoldFont = NULL, gMdBodyFont = NULL, gMdStrikeFont = NULL;
+
+static void ensureMdFonts()
+{
+    if (gMdFontPtBuilt == gFontPt && gMdDpiBuilt == gDpi && gMdBodyFont) return;
+    for (int i = 0; i < 6; i++) { if (gMdHFonts[i]) { DeleteObject(gMdHFonts[i]); gMdHFonts[i] = NULL; } }
+    if (gMdItalicFont) { DeleteObject(gMdItalicFont); gMdItalicFont = NULL; }
+    if (gMdBoldFont) { DeleteObject(gMdBoldFont); gMdBoldFont = NULL; }
+    if (gMdBodyFont) { DeleteObject(gMdBodyFont); gMdBodyFont = NULL; }
+    if (gMdStrikeFont) { DeleteObject(gMdStrikeFont); gMdStrikeFont = NULL; }
+    auto mk = [&](int pt, int wt, bool it, bool st) {
+        return CreateFontW(-MulDiv(pt, gDpi, 72), 0, 0, 0, wt, it ? TRUE : FALSE, FALSE, st ? TRUE : FALSE,
+                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                           DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    };
+    static const int hScale[6] = {10, 7, 4, 2, 1, 0};
+    for (int i = 0; i < 6; i++) gMdHFonts[i] = mk(gFontPt + hScale[i], FW_BOLD, false, false);
+    gMdBodyFont   = mk(gFontPt, FW_NORMAL, false, false);
+    gMdBoldFont   = mk(gFontPt, FW_BOLD, false, false);
+    gMdItalicFont = mk(gFontPt, FW_NORMAL, true, false);
+    gMdStrikeFont = mk(gFontPt, FW_NORMAL, false, true);
+    gMdFontPtBuilt = gFontPt;
+    gMdDpiBuilt = gDpi;
+}
+static std::vector<std::wstring> splitMdTableRow(const std::wstring &ln)
+{
+    std::wstring s = trimW(ln);
+    if (!s.empty() && s.front() == L'|') s.erase(s.begin());
+    if (!s.empty() && s.back() == L'|') s.pop_back();
+    std::vector<std::wstring> cells;
+    size_t st = 0;
+    for (size_t i = 0; i <= s.size(); i++)
+    {
+        if (i == s.size() || s[i] == L'|')
+        {
+            cells.push_back(trimW(s.substr(st, i - st)));
+            st = i + 1;
+        }
+    }
+    return cells;
+}
+static bool isMdTableSep(const std::wstring &ln)
+{
+    if (ln.find(L'|') == std::wstring::npos) return false;
+    bool hasDash = false;
+    for (wchar_t c : ln)
+    {
+        if (c == L'-') hasDash = true;
+        else if (!wcschr(L"|: \t", c)) return false;
+    }
+    return hasDash;
+}
+static void parseMdIfNeeded()
+{
+    if (gMdParsedVer == gEdVer && gMdParsedPath == ed.path) return;
+    gMdParsedVer = gEdVer;
+    gMdParsedPath = ed.path;
+    gMdBlocks.clear();
+    const size_t n = ed.lines.size();
+    size_t i = 0;
+    while (i < n)
+    {
+        const std::wstring &ln = ed.lines[i];
+        std::wstring tr = trimW(ln);
+        if (tr.empty()) { i++; continue; }
+        // Fenced code block
+        if (tr.size() >= 3 && tr.compare(0, 3, L"```") == 0)
+        {
+            MdBlock b; b.kind = MD_CODE;
+            b.marker = toLowerW(trimW(tr.substr(3)));
+            i++;
+            while (i < n)
+            {
+                std::wstring ct = trimW(ed.lines[i]);
+                if (ct.size() >= 3 && ct.compare(0, 3, L"```") == 0) { i++; break; }
+                b.lines.push_back(ed.lines[i]);
+                i++;
+            }
+            gMdBlocks.push_back(std::move(b));
+            continue;
+        }
+        // Horizontal rule
+        if (tr.size() >= 3 && (tr.find_first_not_of(L"- ") == std::wstring::npos ||
+                               tr.find_first_not_of(L"* ") == std::wstring::npos ||
+                               tr.find_first_not_of(L"_ ") == std::wstring::npos))
+        {
+            int cnt = 0; for (wchar_t c : tr) if (c == tr[0]) cnt++;
+            if (cnt >= 3) { MdBlock b; b.kind = MD_HR; gMdBlocks.push_back(std::move(b)); i++; continue; }
+        }
+        // Heading
+        if (tr[0] == L'#')
+        {
+            int lv = 0; while (lv < 6 && lv < (int)tr.size() && tr[lv] == L'#') lv++;
+            if (lv > 0 && (lv == (int)tr.size() || tr[lv] == L' '))
+            {
+                MdBlock b; b.kind = MD_H; b.level = lv;
+                std::wstring ht = trimW(tr.substr(lv));
+                b.lines.push_back(std::move(ht));
+                gMdBlocks.push_back(std::move(b));
+                i++; continue;
+            }
+        }
+        // GFM Table
+        if (tr.find(L'|') != std::wstring::npos && i + 1 < n && isMdTableSep(ed.lines[i + 1]))
+        {
+            MdBlock b; b.kind = MD_TABLE;
+            b.rows.push_back(splitMdTableRow(ln));
+            i += 2;
+            while (i < n && !trimW(ed.lines[i]).empty() && ed.lines[i].find(L'|') != std::wstring::npos)
+            {
+                b.rows.push_back(splitMdTableRow(ed.lines[i]));
+                i++;
+            }
+            gMdBlocks.push_back(std::move(b));
+            continue;
+        }
+        // Blockquote
+        if (tr[0] == L'>')
+        {
+            MdBlock b; b.kind = MD_QUOTE;
+            while (i < n)
+            {
+                std::wstring qt = trimW(ed.lines[i]);
+                if (qt.empty() || qt[0] != L'>') break;
+                qt.erase(qt.begin());
+                if (!qt.empty() && qt[0] == L' ') qt.erase(qt.begin());
+                b.lines.push_back(std::move(qt));
+                i++;
+            }
+            gMdBlocks.push_back(std::move(b));
+            continue;
+        }
+        // Bullet / task list item
+        int lead = 0; while (lead < (int)ln.size() && (ln[lead] == L' ' || ln[lead] == L'\t')) lead += (ln[lead] == L'\t' ? 2 : 1);
+        if ((tr[0] == L'-' || tr[0] == L'*' || tr[0] == L'+') && tr.size() >= 2 && tr[1] == L' ')
+        {
+            MdBlock b; b.kind = MD_LIST; b.level = std::min(6, lead / 2);
+            std::wstring body = tr.substr(2);
+            if (body.size() >= 3 && (body.compare(0, 3, L"[ ]") == 0 || body.compare(0, 3, L"[x]") == 0 || body.compare(0, 3, L"[X]") == 0))
+            {
+                b.taskState = (body[1] == L' ') ? 0 : 1;
+                body = trimW(body.substr(3));
+            }
+            else b.marker = L"\u2022";
+            b.lines.push_back(std::move(body));
+            gMdBlocks.push_back(std::move(b));
+            i++; continue;
+        }
+        // Ordered list item
+        if (iswdigit(tr[0]))
+        {
+            size_t k = 0; while (k < tr.size() && iswdigit(tr[k])) k++;
+            if (k + 1 < tr.size() && tr[k] == L'.' && tr[k + 1] == L' ')
+            {
+                MdBlock b; b.kind = MD_LIST; b.level = std::min(6, lead / 2);
+                b.marker = tr.substr(0, k + 1);
+                b.lines.push_back(trimW(tr.substr(k + 2)));
+                gMdBlocks.push_back(std::move(b));
+                i++; continue;
+            }
+        }
+        // Paragraph (coalesce contiguous plain lines)
+        MdBlock b; b.kind = MD_P;
+        std::wstring para = tr;
+        i++;
+        while (i < n)
+        {
+            std::wstring nt = trimW(ed.lines[i]);
+            if (nt.empty() || nt[0] == L'#' || nt[0] == L'>' ||
+                (nt.size() >= 3 && nt.compare(0, 3, L"```") == 0) ||
+                ((nt[0] == L'-' || nt[0] == L'*' || nt[0] == L'+') && nt.size() >= 2 && nt[1] == L' ') ||
+                (nt.find(L'|') != std::wstring::npos && i + 1 < n && isMdTableSep(ed.lines[i + 1])))
+                break;
+            para += L" " + nt;
+            i++;
+        }
+        b.lines.push_back(std::move(para));
+        gMdBlocks.push_back(std::move(b));
+    }
+}
+struct MdRun { std::wstring text; uint8_t style = 0; }; // bit 0=bold, 1=italic, 2=code, 3=link, 4=strike
+static std::vector<MdRun> parseMdInline(const std::wstring &s)
+{
+    std::vector<MdRun> out;
+    std::wstring cur;
+    auto flush = [&]() { if (!cur.empty()) { out.push_back({std::move(cur), 0}); cur.clear(); } };
+    size_t i = 0, n = s.size();
+    while (i < n)
+    {
+        wchar_t c = s[i];
+        if (c == L'`')
+        {
+            size_t e = s.find(L'`', i + 1);
+            if (e != std::wstring::npos) { flush(); out.push_back({s.substr(i + 1, e - i - 1), 4}); i = e + 1; continue; }
+        }
+        if (c == L'*' && i + 1 < n && s[i + 1] == L'*')
+        {
+            size_t e = s.find(L"**", i + 2);
+            if (e != std::wstring::npos) { flush(); out.push_back({s.substr(i + 2, e - i - 2), 1}); i = e + 2; continue; }
+        }
+        if (c == L'~' && i + 1 < n && s[i + 1] == L'~')
+        {
+            size_t e = s.find(L"~~", i + 2);
+            if (e != std::wstring::npos) { flush(); out.push_back({s.substr(i + 2, e - i - 2), 16}); i = e + 2; continue; }
+        }
+        if (c == L'*' && i + 1 < n && !iswspace(s[i + 1]))
+        {
+            size_t e = s.find(L'*', i + 1);
+            if (e != std::wstring::npos) { flush(); out.push_back({s.substr(i + 1, e - i - 1), 2}); i = e + 1; continue; }
+        }
+        if (c == L'!' && i + 1 < n && s[i + 1] == L'[')
+        {
+            size_t rb = s.find(L']', i + 2);
+            if (rb != std::wstring::npos && rb + 1 < n && s[rb + 1] == L'(')
+            {
+                size_t rp = s.find(L')', rb + 2);
+                if (rp != std::wstring::npos)
+                {
+                    flush();
+                    std::wstring alt = s.substr(i + 2, rb - i - 2);
+                    out.push_back({alt.empty() ? L"[image]" : (L"[img: " + alt + L"]"), 8});
+                    i = rp + 1; continue;
+                }
+            }
+        }
+        if (c == L'[')
+        {
+            size_t rb = s.find(L']', i + 1);
+            if (rb != std::wstring::npos && rb + 1 < n && s[rb + 1] == L'(')
+            {
+                size_t rp = s.find(L')', rb + 2);
+                if (rp != std::wstring::npos)
+                {
+                    flush();
+                    out.push_back({s.substr(i + 1, rb - i - 1), 8});
+                    i = rp + 1; continue;
+                }
+            }
+        }
+        cur.push_back(c);
+        i++;
+    }
+    flush();
+    return out;
+}
+static int drawMdRuns(HDC dc, const std::wstring &src, int x0, int y, int maxW, const ThemeColors &t, bool draw, HFONT baseFont = NULL)
+{
+    auto runs = parseMdInline(src);
+    int x = x0, curY = y, lineH = std::max(dpx(20), gLineH);
+    bool customBase = (baseFont != NULL);
+    HFONT defF = customBase ? baseFont : gMdBodyFont;
+    TEXTMETRICW tm{}; SelectObject(dc, defF); GetTextMetricsW(dc, &tm);
+    lineH = std::max(lineH, (int)(tm.tmHeight * 1.45f));
+    COLORREF codeBg = isLightEditor() ? RGB(230, 232, 238) : RGB(44, 45, 50);
+    for (const auto &rn : runs)
+    {
+        HFONT f = defF;
+        COLORREF col = t.text;
+        if (rn.style & 1) f = customBase ? defF : gMdBoldFont;
+        else if (rn.style & 2) f = customBase ? defF : gMdItalicFont;
+        else if (rn.style & 4) { f = gFontCode; col = t.string; }
+        else if (rn.style & 8) col = t.keyword;
+        else if (rn.style & 16) { f = gMdStrikeFont; col = t.muted; }
+        SelectObject(dc, f);
+        size_t pos = 0, len = rn.text.size();
+        while (pos < len)
+        {
+            size_t sp = rn.text.find(L' ', pos);
+            size_t end = (sp == std::wstring::npos) ? len : sp + 1;
+            std::wstring_view tok(rn.text.data() + pos, end - pos);
+            SIZE sz{}; GetTextExtentPoint32W(dc, tok.data(), (int)tok.size(), &sz);
+            if (x > x0 && x + sz.cx > x0 + maxW) { x = x0; curY += lineH; }
+            if (draw)
+            {
+                int ty = curY + (lineH - tm.tmHeight) / 2;
+                if (rn.style & 4)
+                {
+                    RECT pr{x - dpx(2), ty - 1, x + sz.cx + dpx(2), ty + tm.tmHeight + 1};
+                    roundFill(dc, pr, dpx(3), codeBg);
+                }
+                SetTextColor(dc, col);
+                TextOutW(dc, x, ty, tok.data(), (int)tok.size());
+                if (rn.style & 8)
+                {
+                    SetDCPenColor(dc, t.keyword);
+                    HGDIOBJ op = SelectObject(dc, GetStockObject(DC_PEN));
+                    MoveToEx(dc, x, ty + tm.tmHeight - 1, NULL);
+                    LineTo(dc, x + sz.cx, ty + tm.tmHeight - 1);
+                    SelectObject(dc, op);
+                }
+            }
+            x += sz.cx;
+            pos = end;
+        }
+    }
+    return (curY - y) + lineH;
+}
+static Lang langFromFence(const std::wstring &tag)
+{
+    if (tag == L"cpp" || tag == L"c++" || tag == L"cc" || tag == L"cxx" || tag == L"c" || tag == L"h" || tag == L"hpp") return LANG_CPP;
+    if (tag == L"objc" || tag == L"objective-c" || tag == L"m") return LANG_OBJC;
+    if (tag == L"glsl" || tag == L"vert" || tag == L"frag") return LANG_GLSL;
+    if (tag == L"hlsl") return LANG_HLSL;
+    if (tag == L"js" || tag == L"javascript" || tag == L"ts" || tag == L"json") return (tag == L"json") ? LANG_JSON : LANG_JS;
+    if (tag == L"py" || tag == L"python") return LANG_PY;
+    if (tag == L"cmake") return LANG_CMAKE;
+    if (tag == L"html" || tag == L"xml" || tag == L"svg") return LANG_HTML;
+    if (tag == L"css") return LANG_CSS;
+    if (tag == L"bat" || tag == L"cmd") return LANG_BAT;
+    if (tag == L"ps1" || tag == L"powershell") return LANG_PS1;
+    if (tag == L"rc") return LANG_RC;
+    return LANG_PLAIN;
+}
+static void drawMdPreview(HDC dc, const RECT &er, const ThemeColors &t)
+{
+    ensureMdFonts();
+    parseMdIfNeeded();
+    int top = er.top - edPad(), bot = er.bottom;
+    int viewH = std::max(1, bot - top);
+    int contentW = std::min(dpx(820), std::max(dpx(180), (int)(er.right - er.left - dpx(64))));
+    int x0 = er.left + ((er.right - er.left) - contentW) / 2;
+    SetTextAlign(dc, TA_LEFT | TA_TOP);
+    SetBkMode(dc, TRANSPARENT);
+    HRGN clipR = CreateRectRgn(er.left, top, er.right, bot);
+    SelectClipRgn(dc, clipR);
+    COLORREF cardBg = isLightEditor() ? RGB(238, 240, 244) : RGB(22, 22, 26);
+    COLORREF hdrBg  = isLightEditor() ? RGB(228, 232, 238) : RGB(36, 36, 42);
+    auto renderPass = [&](bool draw) -> int {
+        int y = top + dpx(24) - (draw ? (int)lround(gMdScrollAnim) : 0);
+        int baseTop = y;
+        for (const auto &b : gMdBlocks)
+        {
+            if (b.kind == MD_H)
+            {
+                int li = std::clamp(b.level - 1, 0, 5);
+                if (li <= 1) y += dpx(8);
+                int hh = drawMdRuns(dc, b.lines[0], x0, y, contentW, t, draw, gMdHFonts[li]);
+                y += hh;
+                if (draw && li <= 1)
+                {
+                    SetDCPenColor(dc, t.border);
+                    HGDIOBJ op = SelectObject(dc, GetStockObject(DC_PEN));
+                    MoveToEx(dc, x0, y + dpx(2), NULL); LineTo(dc, x0 + contentW, y + dpx(2));
+                    SelectObject(dc, op);
+                    y += dpx(8);
+                }
+                else if (li <= 1) y += dpx(8);
+                y += dpx(6);
+            }
+            else if (b.kind == MD_HR)
+            {
+                y += dpx(10);
+                if (draw)
+                {
+                    SetDCPenColor(dc, t.border);
+                    HGDIOBJ op = SelectObject(dc, GetStockObject(DC_PEN));
+                    MoveToEx(dc, x0, y, NULL); LineTo(dc, x0 + contentW, y);
+                    SelectObject(dc, op);
+                }
+                y += dpx(14);
+            }
+            else if (b.kind == MD_QUOTE)
+            {
+                int qy0 = y, qh = 0;
+                for (const auto &ql : b.lines) qh += drawMdRuns(dc, ql, x0 + dpx(18), y + qh, contentW - dpx(24), t, false);
+                if (draw && qy0 + qh >= top - dpx(40) && qy0 <= bot + dpx(40))
+                {
+                    fillRectFast(dc, {x0, qy0, x0 + contentW, qy0 + qh + dpx(8)}, cardBg);
+                    fillRectFast(dc, {x0, qy0, x0 + dpx(3), qy0 + qh + dpx(8)}, t.accent);
+                    int yy = qy0 + dpx(4);
+                    for (const auto &ql : b.lines) yy += drawMdRuns(dc, ql, x0 + dpx(18), yy, contentW - dpx(24), t, true);
+                }
+                y += qh + dpx(16);
+            }
+            else if (b.kind == MD_CODE)
+            {
+                int ch = (int)std::max<size_t>(1, b.lines.size()) * gLineH + dpx(20);
+                if (!b.marker.empty()) ch += dpx(16);
+                if (draw && y + ch >= top - dpx(40) && y <= bot + dpx(40))
+                {
+                    RECT cr{x0, y, x0 + contentW, y + ch};
+                    roundFill(dc, cr, dpx(6), cardBg, t.border);
+                    int cy = y + dpx(10);
+                    if (!b.marker.empty())
+                    {
+                        SelectObject(dc, gFontTiny); SetTextColor(dc, t.muted);
+                        TextOutW(dc, x0 + dpx(12), y + dpx(6), b.marker.c_str(), (int)b.marker.size());
+                        cy += dpx(16);
+                    }
+                    SelectObject(dc, gFontCode);
+                    Lang fl = langFromFence(b.marker);
+                    bool inBlk = false;
+                    for (const auto &cl : b.lines)
+                    {
+                        if (cy + gLineH >= top && cy <= bot)
+                        {
+                            if (fl == LANG_PLAIN) { SetTextColor(dc, t.text); TextOutW(dc, x0 + dpx(14), cy + gTextPadY, cl.c_str(), (int)cl.size()); }
+                            else if (usesCBlockComments(fl)) drawHighlightedLine(dc, cl, x0 + dpx(14), cy + gTextPadY, t, inBlk, x0 + dpx(10), x0 + contentW - dpx(10), fl);
+                            else drawScriptLine(dc, cl, x0 + dpx(14), cy + gTextPadY, t, x0 + dpx(10), x0 + contentW - dpx(10), fl);
+                        }
+                        cy += gLineH;
+                    }
+                }
+                y += ch + dpx(10);
+            }
+            else if (b.kind == MD_LIST)
+            {
+                int indent = dpx(16) + b.level * dpx(18);
+                int lx = x0 + indent;
+                int lh = drawMdRuns(dc, b.lines[0], lx + dpx(18), y, std::max(dpx(60), contentW - indent - dpx(18)), t, draw);
+                if (draw && y + lh >= top - dpx(20) && y <= bot + dpx(20))
+                {
+                    if (b.taskState >= 0)
+                    {
+                        int bs = dpx(12), bx = lx, by = y + dpx(5);
+                        roundFill(dc, {bx, by, bx + bs, by + bs}, dpx(2), b.taskState ? t.accent : t.bgEditor, t.border);
+                        if (b.taskState)
+                        {
+                            SetDCPenColor(dc, t.bgEditor);
+                            HGDIOBJ op = SelectObject(dc, GetStockObject(DC_PEN));
+                            MoveToEx(dc, bx + dpx(2), by + dpx(6), NULL);
+                            LineTo(dc, bx + dpx(5), by + dpx(9));
+                            LineTo(dc, bx + dpx(10), by + dpx(3));
+                            SelectObject(dc, op);
+                        }
+                    }
+                    else
+                    {
+                        SelectObject(dc, gMdBoldFont); SetTextColor(dc, t.muted);
+                        TextOutW(dc, lx, y + dpx(2), b.marker.c_str(), (int)b.marker.size());
+                    }
+                }
+                y += lh + dpx(4);
+            }
+            else if (b.kind == MD_TABLE && !b.rows.empty())
+            {
+                size_t cols = 0; for (const auto &rw : b.rows) cols = std::max(cols, rw.size());
+                if (cols == 0) continue;
+                int colW = std::max(dpx(60), contentW / (int)cols);
+                int rowH = dpx(28);
+                int ty0 = y;
+                if (draw)
+                {
+                    for (size_t ri = 0; ri < b.rows.size(); ri++)
+                    {
+                        int ry = ty0 + (int)ri * rowH;
+                        if (ry + rowH >= top && ry <= bot)
+                        {
+                            RECT rr{x0, ry, x0 + (int)cols * colW, ry + rowH};
+                            fillRectFast(dc, rr, ri == 0 ? hdrBg : ((ri & 1) ? cardBg : t.bgEditor));
+                            SetDCPenColor(dc, t.border);
+                            HGDIOBJ op = SelectObject(dc, GetStockObject(DC_PEN));
+                            MoveToEx(dc, rr.left, rr.bottom - 1, NULL); LineTo(dc, rr.right, rr.bottom - 1);
+                            SelectObject(dc, op);
+                            for (size_t ci = 0; ci < b.rows[ri].size(); ci++)
+                            {
+                                SelectObject(dc, ri == 0 ? gMdBoldFont : gMdBodyFont);
+                                SetTextColor(dc, t.text);
+                                RECT cr{x0 + (int)ci * colW + dpx(8), ry, x0 + (int)(ci + 1) * colW - dpx(6), ry + rowH};
+                                DrawTextW(dc, b.rows[ri][ci].c_str(), -1, &cr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                            }
+                        }
+                    }
+                }
+                y += (int)b.rows.size() * rowH + dpx(12);
+            }
+            else
+            {
+                y += drawMdRuns(dc, b.lines[0], x0, y, contentW, t, draw) + dpx(8);
+            }
+        }
+        return (y - baseTop) + dpx(36);
+    };
+    gMdTotalH = renderPass(false);
+    int maxScroll = std::max(0, gMdTotalH - viewH);
+    gMdScroll = std::clamp(gMdScroll, 0, maxScroll);
+    gMdScrollAnim = std::clamp(gMdScrollAnim, 0.0, (double)maxScroll);
+    renderPass(true);
+    SelectClipRgn(dc, NULL);
+    DeleteObject(clipR);
+    // Scrollbar
+    if (gMdTotalH > viewH)
+    {
+        int sbW = dpx(6), sbX = er.right - sbW - dpx(4);
+        gMdSbTrack = {sbX - dpx(3), top, er.right, bot};
+        int thH = std::min(viewH, std::max(dpx(28), viewH * viewH / gMdTotalH));
+        int thY = top + (int)((viewH - thH) * std::clamp(gMdScrollAnim / std::max(1, maxScroll), 0.0, 1.0));
+        gMdSbThumb = {sbX, thY, sbX + sbW, thY + thH};
+        Graphics sg(dc); sg.SetSmoothingMode(SmoothingModeAntiAlias);
+        GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, (float)(sbW / 2.0f));
+        SolidBrush sb(sbThumbColor(gSbHover == 3 || gMdSbDrag, isLightEditor()));
+        sg.FillPath(&sb, &gp);
+    }
+}
+
+// Fast pure-C++ SVG vector previewer (GDI+ cached bitmap, supports shapes, paths, arcs, gradients, transforms, text)
+static uint64_t gSvgCacheVer = 0;
+static std::wstring gSvgCachePath;
+static int gSvgCacheTheme = -1, gSvgCacheW = 0, gSvgCacheH = 0;
+static float gSvgDocW = 256.0f, gSvgDocH = 256.0f;
+static std::unique_ptr<Bitmap> gSvgCacheBmp;
+
+static void renderSvgToCache(const ThemeColors &t, int targetMaxPx)
+{
+    std::wstring src;
+    size_t totalLen = 0;
+    for (const auto &l : ed.lines) totalLen += l.size() + 1;
+    src.reserve(totalLen);
+    for (const auto &l : ed.lines) { src += l; src.push_back(L'\n'); }
+
+    auto parseF = [](const std::wstring &s, size_t &p, float &out) -> bool {
+        while (p < s.size() && (iswspace(s[p]) || s[p] == L',')) p++;
+        if (p >= s.size()) return false;
+        wchar_t *end = nullptr;
+        out = wcstof(s.c_str() + p, &end);
+        if (end == s.c_str() + p || !std::isfinite(out)) return false;
+        p = (size_t)(end - s.c_str());
+        if (p < s.size() && s[p] == L'%') p++;
+        else if (p + 1 < s.size() && s[p] == L'p' && s[p + 1] == L'x') p += 2;
+        return true;
+    };
+    auto attrF = [&](const std::vector<std::pair<std::wstring, std::wstring>> &at, const wchar_t *k, float def) -> float {
+        for (const auto &kv : at) if (kv.first == k) { size_t p = 0; float v = def; if (parseF(kv.second, p, v)) return v; }
+        return def;
+    };
+    auto attrS = [&](const std::vector<std::pair<std::wstring, std::wstring>> &at, const wchar_t *k) -> std::wstring {
+        for (const auto &kv : at) if (kv.first == k) return kv.second;
+        return L"";
+    };
+    auto parseColor = [&](std::wstring v, float alphaMul, bool &isNone, std::wstring &gradId) -> Color {
+        isNone = false; gradId.clear();
+        v = toLowerW(trimW(v));
+        if (v.empty() || v == L"none" || v == L"transparent") { isNone = true; return Color(0, 0, 0, 0); }
+        if (v.compare(0, 5, L"url(#") == 0)
+        {
+            size_t e = v.find(L')', 5);
+            if (e != std::wstring::npos) { gradId = v.substr(5, e - 5); return Color(255, 0, 0, 0); }
+        }
+        BYTE a = (BYTE)std::clamp((int)lroundf(alphaMul * 255.0f), 0, 255);
+        if (v == L"currentcolor") return Color(a, GetRValue(t.text), GetGValue(t.text), GetBValue(t.text));
+        if (v[0] == L'#')
+        {
+            auto hv = [](wchar_t ch) -> int {
+                if (ch >= L'0' && ch <= L'9') return ch - L'0';
+                if (ch >= L'a' && ch <= L'f') return 10 + ch - L'a';
+                return 0;
+            };
+            if (v.size() == 4 || v.size() == 5)
+            {
+                int r = hv(v[1]) * 17, g = hv(v[2]) * 17, b = hv(v[3]) * 17;
+                int ca = (v.size() == 5) ? hv(v[4]) * 17 : 255;
+                return Color((BYTE)(ca * alphaMul), (BYTE)r, (BYTE)g, (BYTE)b);
+            }
+            if (v.size() >= 7)
+            {
+                int r = hv(v[1]) * 16 + hv(v[2]), g = hv(v[3]) * 16 + hv(v[4]), b = hv(v[5]) * 16 + hv(v[6]);
+                int ca = (v.size() >= 9) ? hv(v[7]) * 16 + hv(v[8]) : 255;
+                return Color((BYTE)(ca * alphaMul), (BYTE)r, (BYTE)g, (BYTE)b);
+            }
+        }
+        if (v.compare(0, 4, L"rgb(") == 0 || v.compare(0, 5, L"rgba(") == 0)
+        {
+            size_t p = v.find(L'(') + 1;
+            float r = 0, g = 0, b = 0, al = 1;
+            parseF(v, p, r); parseF(v, p, g); parseF(v, p, b);
+            if (!parseF(v, p, al)) al = 1.0f;
+            return Color((BYTE)std::clamp((int)lroundf(al * alphaMul * 255.0f), 0, 255),
+                         (BYTE)std::clamp((int)r, 0, 255), (BYTE)std::clamp((int)g, 0, 255), (BYTE)std::clamp((int)b, 0, 255));
+        }
+        struct NamedCol { const wchar_t *n; BYTE r, g, b; };
+        static const NamedCol kNames[] = {
+            {L"black",0,0,0},{L"white",255,255,255},{L"red",255,0,0},{L"green",0,128,0},{L"blue",0,0,255},
+            {L"yellow",255,255,0},{L"cyan",0,255,255},{L"magenta",255,0,255},{L"orange",255,165,0},
+            {L"purple",128,0,128},{L"pink",255,192,203},{L"gray",128,128,128},{L"grey",128,128,128},
+            {L"silver",192,192,192},{L"lime",0,255,0},{L"navy",0,0,128},{L"teal",0,128,128},{L"aqua",0,255,255}
+        };
+        for (const auto &nc : kNames) if (v == nc.n) return Color(a, nc.r, nc.g, nc.b);
+        return Color(a, GetRValue(t.text), GetGValue(t.text), GetBValue(t.text));
+    };
+    auto readAttrs = [&](const std::wstring &tagBody) {
+        std::vector<std::pair<std::wstring, std::wstring>> at;
+        size_t p = 0, n = tagBody.size();
+        while (p < n)
+        {
+            while (p < n && iswspace(tagBody[p])) p++;
+            size_t ks = p;
+            while (p < n && tagBody[p] != L'=' && !iswspace(tagBody[p]) && tagBody[p] != L'/') p++;
+            std::wstring key = toLowerW(tagBody.substr(ks, p - ks));
+            while (p < n && iswspace(tagBody[p])) p++;
+            if (p >= n || tagBody[p] != L'=') { if (p < n) p++; continue; }
+            p++;
+            while (p < n && iswspace(tagBody[p])) p++;
+            if (p >= n) break;
+            wchar_t q = tagBody[p];
+            std::wstring val;
+            if (q == L'"' || q == L'\'')
+            {
+                p++;
+                size_t vs = p;
+                while (p < n && tagBody[p] != q) p++;
+                val = tagBody.substr(vs, p - vs);
+                if (p < n) p++;
+            }
+            if (key == L"style")
+            {
+                size_t sp = 0;
+                while (sp < val.size())
+                {
+                    size_t sc = val.find(L';', sp);
+                    std::wstring decl = val.substr(sp, sc == std::wstring::npos ? val.size() - sp : sc - sp);
+                    size_t co = decl.find(L':');
+                    if (co != std::wstring::npos) at.push_back({toLowerW(trimW(decl.substr(0, co))), trimW(decl.substr(co + 1))});
+                    if (sc == std::wstring::npos) break;
+                    sp = sc + 1;
+                }
+            }
+            else if (!key.empty()) at.push_back({std::move(key), std::move(val)});
+        }
+        return at;
+    };
+    struct SvgStop { float off = 0; Color col; };
+    struct SvgGrad { bool radial = false; float x1 = 0, y1 = 0, x2 = 1, y2 = 0, cx = 0.5f, cy = 0.5f, r = 0.5f; std::vector<SvgStop> stops; };
+    std::unordered_map<std::wstring, SvgGrad> grads;
+    struct SvgElem { std::wstring tag, text; std::vector<std::pair<std::wstring, std::wstring>> attrs; bool close = false, selfClose = false; };
+    std::vector<SvgElem> elems;
+    size_t pos = 0;
+    while (pos < src.size() && elems.size() < 4096)
+    {
+        size_t lt = src.find(L'<', pos);
+        if (lt == std::wstring::npos) break;
+        if (src.compare(lt, 4, L"<!--") == 0) { size_t ce = src.find(L"-->", lt + 4); pos = (ce == std::wstring::npos) ? src.size() : ce + 3; continue; }
+        if (src[lt + 1] == L'?' || src[lt + 1] == L'!') { size_t gt = src.find(L'>', lt + 1); pos = (gt == std::wstring::npos) ? src.size() : gt + 1; continue; }
+        size_t gt = src.find(L'>', lt + 1);
+        if (gt == std::wstring::npos) break;
+        std::wstring raw = trimW(src.substr(lt + 1, gt - lt - 1));
+        SvgElem el;
+        if (!raw.empty() && raw[0] == L'/') { el.close = true; el.tag = toLowerW(trimW(raw.substr(1))); }
+        else
+        {
+            if (!raw.empty() && raw.back() == L'/') { el.selfClose = true; raw.pop_back(); }
+            size_t sp = 0; while (sp < raw.size() && !iswspace(raw[sp])) sp++;
+            el.tag = toLowerW(raw.substr(0, sp));
+            if (sp < raw.size()) el.attrs = readAttrs(raw.substr(sp));
+            if (!el.selfClose && el.tag == L"text")
+            {
+                size_t nx = src.find(L'<', gt + 1);
+                if (nx != std::wstring::npos) el.text = trimW(src.substr(gt + 1, nx - gt - 1));
+            }
+        }
+        elems.push_back(std::move(el));
+        pos = gt + 1;
+    }
+    // Extract viewport + gradients first
+    float vx = 0, vy = 0, vw = 256, vh = 256;
+    bool gotVb = false;
+    std::wstring curGradId;
+    for (const auto &el : elems)
+    {
+        if (el.tag == L"svg" && !el.close)
+        {
+            std::wstring vb = attrS(el.attrs, L"viewbox");
+            if (!vb.empty())
+            {
+                size_t p = 0;
+                float a = 0, b = 0, c = 0, d = 0;
+                if (parseF(vb, p, a) && parseF(vb, p, b) && parseF(vb, p, c) && parseF(vb, p, d) && c > 0 && d > 0)
+                { vx = a; vy = b; vw = c; vh = d; gotVb = true; }
+            }
+            if (!gotVb)
+            {
+                vw = std::max(1.0f, attrF(el.attrs, L"width", 256.0f));
+                vh = std::max(1.0f, attrF(el.attrs, L"height", 256.0f));
+            }
+        }
+        else if ((el.tag == L"lineargradient" || el.tag == L"radialgradient") && !el.close)
+        {
+            std::wstring id = toLowerW(attrS(el.attrs, L"id"));
+            if (!id.empty())
+            {
+                SvgGrad g; g.radial = (el.tag == L"radialgradient");
+                auto normPct = [&](const wchar_t *k, float def) -> float {
+                    std::wstring s = attrS(el.attrs, k);
+                    if (s.empty()) return def;
+                    size_t p = 0; float val = def;
+                    if (!parseF(s, p, val)) return def;
+                    return (s.find(L'%') != std::wstring::npos) ? (val * 0.01f) : val;
+                };
+                g.x1 = normPct(L"x1", 0.0f); g.y1 = normPct(L"y1", 0.0f);
+                g.x2 = normPct(L"x2", 1.0f); g.y2 = normPct(L"y2", 0.0f);
+                g.cx = normPct(L"cx", 0.5f); g.cy = normPct(L"cy", 0.5f); g.r = normPct(L"r", 0.5f);
+                grads[id] = std::move(g);
+                curGradId = id;
+            }
+        }
+        else if (el.tag == L"stop" && !el.close && !curGradId.empty())
+        {
+            std::wstring os = attrS(el.attrs, L"offset");
+            float off = 0.0f; size_t p = 0;
+            if (parseF(os, p, off) && os.find(L'%') != std::wstring::npos) off *= 0.01f;
+            float sa = std::clamp(attrF(el.attrs, L"stop-opacity", 1.0f), 0.0f, 1.0f);
+            bool nn = false; std::wstring gi;
+            Color sc = parseColor(attrS(el.attrs, L"stop-color"), sa, nn, gi);
+            grads[curGradId].stops.push_back({std::clamp(off, 0.0f, 1.0f), sc});
+        }
+        else if ((el.tag == L"lineargradient" || el.tag == L"radialgradient") && el.close) curGradId.clear();
+    }
+    gSvgDocW = vw; gSvgDocH = vh;
+    float sc = std::min((float)targetMaxPx / std::max(1.0f, vw), (float)targetMaxPx / std::max(1.0f, vh));
+    int bw = std::clamp((int)lroundf(vw * sc), 16, 1600);
+    int bh = std::clamp((int)lroundf(vh * sc), 16, 1600);
+    auto bmp = std::make_unique<Bitmap>(bw, bh, PixelFormat32bppPARGB);
+    if (!bmp || bmp->GetLastStatus() != Ok) return;
+    Graphics g(bmp.get());
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+    g.Clear(Color(0, 0, 0, 0));
+    g.ScaleTransform((float)bw / vw, (float)bh / vh);
+    g.TranslateTransform(-vx, -vy);
+
+    struct SvgState { std::wstring fill = L"#000000", stroke = L"none"; float sw = 1.0f, op = 1.0f, fop = 1.0f, sop = 1.0f; bool roundCap = false, roundJoin = false; GraphicsState gs = 0; };
+    std::vector<SvgState> stStack;
+    SvgState cur;
+    auto applyTransform = [&](const std::wstring &tr) {
+        size_t p = 0;
+        while (p < tr.size())
+        {
+            while (p < tr.size() && (iswspace(tr[p]) || tr[p] == L',')) p++;
+            size_t ns = p; while (p < tr.size() && iswalpha(tr[p])) p++;
+            std::wstring fn = toLowerW(tr.substr(ns, p - ns));
+            size_t lp = tr.find(L'(', p); if (lp == std::wstring::npos) break;
+            size_t rp = tr.find(L')', lp + 1); if (rp == std::wstring::npos) break;
+            std::wstring args = tr.substr(lp + 1, rp - lp - 1);
+            size_t ap = 0; float a[6]{}; int ac = 0;
+            while (ac < 6 && parseF(args, ap, a[ac])) ac++;
+            if (fn == L"translate" && ac >= 1) g.TranslateTransform(a[0], ac >= 2 ? a[1] : 0.0f);
+            else if (fn == L"scale" && ac >= 1) g.ScaleTransform(a[0], ac >= 2 ? a[1] : a[0]);
+            else if (fn == L"rotate" && ac >= 1)
+            {
+                if (ac >= 3) { g.TranslateTransform(a[1], a[2]); g.RotateTransform(a[0]); g.TranslateTransform(-a[1], -a[2]); }
+                else g.RotateTransform(a[0]);
+            }
+            else if (fn == L"matrix" && ac >= 6) { Matrix m(a[0], a[1], a[2], a[3], a[4], a[5]); g.MultiplyTransform(&m); }
+            p = rp + 1;
+        }
+    };
+    auto makeBrush = [&](const std::wstring &val, float aMul, const RectF &bounds) -> std::unique_ptr<Brush> {
+        bool nn = false; std::wstring gi;
+        Color col = parseColor(val, aMul, nn, gi);
+        if (nn) return nullptr;
+        if (!gi.empty() && grads.count(gi) && !grads[gi].stops.empty())
+        {
+            const auto &gr = grads[gi];
+            const auto &c0 = gr.stops.front().col;
+            const auto &c1 = gr.stops.back().col;
+            if (!gr.radial)
+            {
+                PointF p0(bounds.X + gr.x1 * bounds.Width, bounds.Y + gr.y1 * bounds.Height);
+                PointF p1(bounds.X + gr.x2 * bounds.Width, bounds.Y + gr.y2 * bounds.Height);
+                if (fabsf(p0.X - p1.X) < 0.01f && fabsf(p0.Y - p1.Y) < 0.01f) p1.X += 1.0f;
+                return std::make_unique<LinearGradientBrush>(p0, p1, c0, c1);
+            }
+            else
+            {
+                GraphicsPath gp;
+                float rx = std::max(1.0f, gr.r * bounds.Width);
+                float ry = std::max(1.0f, gr.r * bounds.Height);
+                gp.AddEllipse(bounds.X + gr.cx * bounds.Width - rx, bounds.Y + gr.cy * bounds.Height - ry, rx * 2, ry * 2);
+                auto pb = std::make_unique<PathGradientBrush>(&gp);
+                pb->SetCenterColor(c0);
+                int cnt = 1; Color surCol[1] = {c1}; pb->SetSurroundColors(surCol, &cnt);
+                return pb;
+            }
+        }
+        return std::make_unique<SolidBrush>(col);
+    };
+    auto addArcSeg = [&](GraphicsPath &gp, float x1, float y1, float rx, float ry, float phiDeg, int fA, int fS, float x2, float y2) {
+        if (fabsf(x1 - x2) < 1e-4f && fabsf(y1 - y2) < 1e-4f) return;
+        rx = fabsf(rx); ry = fabsf(ry);
+        if (rx < 1e-4f || ry < 1e-4f) { gp.AddLine(x1, y1, x2, y2); return; }
+        double phi = phiDeg * 3.14159265358979323846 / 180.0;
+        double cp = cos(phi), sp = sin(phi);
+        double dx = (x1 - x2) * 0.5, dy = (y1 - y2) * 0.5;
+        double x1p = cp * dx + sp * dy, y1p = -sp * dx + cp * dy;
+        double rx2 = rx * rx, ry2 = ry * ry, x1p2 = x1p * x1p, y1p2 = y1p * y1p;
+        double lam = x1p2 / rx2 + y1p2 / ry2;
+        if (lam > 1.0) { double sl = sqrt(lam); rx *= (float)sl; ry *= (float)sl; rx2 = rx * rx; ry2 = ry * ry; }
+        double num = std::max(0.0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2);
+        double den = std::max(1e-9, rx2 * y1p2 + ry2 * x1p2);
+        double cf = ((fA == fS) ? -1.0 : 1.0) * sqrt(num / den);
+        double cxp = cf * rx * y1p / ry, cyp = -cf * ry * x1p / rx;
+        double cx = cp * cxp - sp * cyp + (x1 + x2) * 0.5;
+        double cy = sp * cxp + cp * cyp + (y1 + y2) * 0.5;
+        auto ang = [](double ux, double uy, double vx_, double vy_) {
+            double d = ux * vx_ + uy * vy_;
+            double m = sqrt((ux * ux + uy * uy) * (vx_ * vx_ + vy_ * vy_));
+            double c = (m > 1e-9) ? std::clamp(d / m, -1.0, 1.0) : 1.0;
+            return ((ux * vy_ - uy * vx_) < 0 ? -1.0 : 1.0) * acos(c);
+        };
+        double t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+        double dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+        if (!fS && dt > 0) dt -= 6.283185307179586;
+        else if (fS && dt < 0) dt += 6.283185307179586;
+        int segs = std::max(1, std::min(16, (int)ceil(fabs(dt) / 1.57079632679)));
+        double seg = dt / segs;
+        double k = (4.0 / 3.0) * tan(seg * 0.25);
+        for (int s = 0; s < segs; s++)
+        {
+            double a0 = t1 + seg * s, a1 = a0 + seg;
+            double ca0 = cos(a0), sa0 = sin(a0), ca1 = cos(a1), sa1 = sin(a1);
+            auto pt = [&](double ex, double ey) { return PointF((float)(cp * ex * rx - sp * ey * ry + cx), (float)(sp * ex * rx + cp * ey * ry + cy)); };
+            gp.AddBezier(pt(ca0, sa0), pt(ca0 - k * sa0, sa0 + k * ca0), pt(ca1 + k * sa1, sa1 - k * ca1), pt(ca1, sa1));
+        }
+    };
+    auto buildSvgPath = [&](const std::wstring &d, GraphicsPath &gp) {
+        size_t p = 0; wchar_t cmd = 0;
+        float cx = 0, cy = 0, sx = 0, sy = 0, lcpx = 0, lcpy = 0;
+        wchar_t prevCmd = 0;
+        int guard = 0;
+        while (p < d.size() && guard++ < 4096)
+        {
+            while (p < d.size() && (iswspace(d[p]) || d[p] == L',')) p++;
+            if (p >= d.size()) break;
+            if (iswalpha(d[p])) { cmd = d[p++]; }
+            else if (!cmd) break;
+            bool rel = iswlower(cmd) != 0;
+            wchar_t U = towupper(cmd);
+            if (U == L'Z') { gp.CloseFigure(); cx = sx; cy = sy; prevCmd = U; continue; }
+            float v[7]{};
+            if (U == L'M' && parseF(d, p, v[0]) && parseF(d, p, v[1]))
+            {
+                gp.StartFigure();
+                cx = rel ? cx + v[0] : v[0]; cy = rel ? cy + v[1] : v[1];
+                sx = cx; sy = cy; cmd = rel ? L'l' : L'L'; prevCmd = U;
+            }
+            else if (U == L'L' && parseF(d, p, v[0]) && parseF(d, p, v[1]))
+            {
+                float nx = rel ? cx + v[0] : v[0], ny = rel ? cy + v[1] : v[1];
+                gp.AddLine(cx, cy, nx, ny); cx = nx; cy = ny; prevCmd = U;
+            }
+            else if (U == L'H' && parseF(d, p, v[0]))
+            {
+                float nx = rel ? cx + v[0] : v[0];
+                gp.AddLine(cx, cy, nx, cy); cx = nx; prevCmd = U;
+            }
+            else if (U == L'V' && parseF(d, p, v[0]))
+            {
+                float ny = rel ? cy + v[0] : v[0];
+                gp.AddLine(cx, cy, cx, ny); cy = ny; prevCmd = U;
+            }
+            else if (U == L'C' && parseF(d, p, v[0]) && parseF(d, p, v[1]) && parseF(d, p, v[2]) && parseF(d, p, v[3]) && parseF(d, p, v[4]) && parseF(d, p, v[5]))
+            {
+                float x1 = rel ? cx + v[0] : v[0], y1 = rel ? cy + v[1] : v[1];
+                float x2 = rel ? cx + v[2] : v[2], y2 = rel ? cy + v[3] : v[3];
+                float nx = rel ? cx + v[4] : v[4], ny = rel ? cy + v[5] : v[5];
+                gp.AddBezier(cx, cy, x1, y1, x2, y2, nx, ny);
+                lcpx = x2; lcpy = y2; cx = nx; cy = ny; prevCmd = U;
+            }
+            else if (U == L'S' && parseF(d, p, v[0]) && parseF(d, p, v[1]) && parseF(d, p, v[2]) && parseF(d, p, v[3]))
+            {
+                float x1 = (prevCmd == L'C' || prevCmd == L'S') ? (2 * cx - lcpx) : cx;
+                float y1 = (prevCmd == L'C' || prevCmd == L'S') ? (2 * cy - lcpy) : cy;
+                float x2 = rel ? cx + v[0] : v[0], y2 = rel ? cy + v[1] : v[1];
+                float nx = rel ? cx + v[2] : v[2], ny = rel ? cy + v[3] : v[3];
+                gp.AddBezier(cx, cy, x1, y1, x2, y2, nx, ny);
+                lcpx = x2; lcpy = y2; cx = nx; cy = ny; prevCmd = U;
+            }
+            else if (U == L'Q' && parseF(d, p, v[0]) && parseF(d, p, v[1]) && parseF(d, p, v[2]) && parseF(d, p, v[3]))
+            {
+                float qx = rel ? cx + v[0] : v[0], qy = rel ? cy + v[1] : v[1];
+                float nx = rel ? cx + v[2] : v[2], ny = rel ? cy + v[3] : v[3];
+                gp.AddBezier(cx, cy, cx + 2.0f / 3.0f * (qx - cx), cy + 2.0f / 3.0f * (qy - cy),
+                             nx + 2.0f / 3.0f * (qx - nx), ny + 2.0f / 3.0f * (qy - ny), nx, ny);
+                lcpx = qx; lcpy = qy; cx = nx; cy = ny; prevCmd = U;
+            }
+            else if (U == L'T' && parseF(d, p, v[0]) && parseF(d, p, v[1]))
+            {
+                float qx = (prevCmd == L'Q' || prevCmd == L'T') ? (2 * cx - lcpx) : cx;
+                float qy = (prevCmd == L'Q' || prevCmd == L'T') ? (2 * cy - lcpy) : cy;
+                float nx = rel ? cx + v[0] : v[0], ny = rel ? cy + v[1] : v[1];
+                gp.AddBezier(cx, cy, cx + 2.0f / 3.0f * (qx - cx), cy + 2.0f / 3.0f * (qy - cy),
+                             nx + 2.0f / 3.0f * (qx - nx), ny + 2.0f / 3.0f * (qy - ny), nx, ny);
+                lcpx = qx; lcpy = qy; cx = nx; cy = ny; prevCmd = U;
+            }
+            else if (U == L'A' && parseF(d, p, v[0]) && parseF(d, p, v[1]) && parseF(d, p, v[2]) && parseF(d, p, v[3]) && parseF(d, p, v[4]) && parseF(d, p, v[5]) && parseF(d, p, v[6]))
+            {
+                float nx = rel ? cx + v[5] : v[5], ny = rel ? cy + v[6] : v[6];
+                addArcSeg(gp, cx, cy, v[0], v[1], v[2], v[3] != 0.0f ? 1 : 0, v[4] != 0.0f ? 1 : 0, nx, ny);
+                cx = nx; cy = ny; prevCmd = U;
+            }
+            else break;
+        }
+    };
+    auto paintPath = [&](GraphicsPath &gp, const SvgState &st) {
+        RectF bounds; gp.GetBounds(&bounds);
+        if (auto fb = makeBrush(st.fill, st.op * st.fop, bounds)) g.FillPath(fb.get(), &gp);
+        bool sn = false; std::wstring gi;
+        Color scol = parseColor(st.stroke, st.op * st.sop, sn, gi);
+        if (!sn && st.sw > 0.0f)
+        {
+            Pen sp(scol, st.sw);
+            if (st.roundCap) { sp.SetStartCap(LineCapRound); sp.SetEndCap(LineCapRound); }
+            if (st.roundJoin) sp.SetLineJoin(LineJoinRound);
+            g.DrawPath(&sp, &gp);
+        }
+    };
+    int skipDefs = 0;
+    for (const auto &el : elems)
+    {
+        if (el.tag == L"defs" || el.tag == L"clippath" || el.tag == L"mask" || el.tag == L"lineargradient" || el.tag == L"radialgradient")
+        {
+            if (el.close && skipDefs > 0) skipDefs--;
+            else if (!el.close && !el.selfClose) skipDefs++;
+            continue;
+        }
+        if (skipDefs > 0) continue;
+        if (el.close)
+        {
+            if (!stStack.empty() && (el.tag == L"g" || el.tag == L"svg"))
+            {
+                g.Restore(cur.gs);
+                cur = std::move(stStack.back()); stStack.pop_back();
+            }
+            continue;
+        }
+        SvgState st = cur;
+        bool isContainer = (el.tag == L"g" || el.tag == L"svg");
+        if (isContainer) st.gs = g.Save();
+        std::wstring fv = attrS(el.attrs, L"fill"); if (!fv.empty()) st.fill = fv;
+        std::wstring sv = attrS(el.attrs, L"stroke"); if (!sv.empty()) st.stroke = sv;
+        st.sw = attrF(el.attrs, L"stroke-width", st.sw);
+        st.op *= std::clamp(attrF(el.attrs, L"opacity", 1.0f), 0.0f, 1.0f);
+        st.fop *= std::clamp(attrF(el.attrs, L"fill-opacity", 1.0f), 0.0f, 1.0f);
+        st.sop *= std::clamp(attrF(el.attrs, L"stroke-opacity", 1.0f), 0.0f, 1.0f);
+        if (toLowerW(attrS(el.attrs, L"stroke-linecap")) == L"round") st.roundCap = true;
+        if (toLowerW(attrS(el.attrs, L"stroke-linejoin")) == L"round") st.roundJoin = true;
+        std::wstring tr = attrS(el.attrs, L"transform");
+        GraphicsState elemGs = 0;
+        if (!isContainer && !tr.empty()) { elemGs = g.Save(); applyTransform(tr); }
+        else if (isContainer && !tr.empty()) applyTransform(tr);
+
+        if (isContainer && !el.selfClose) { stStack.push_back(std::move(cur)); cur = std::move(st); continue; }
+        if (el.tag == L"rect")
+        {
+            float rx = attrF(el.attrs, L"x", 0), ry = attrF(el.attrs, L"y", 0);
+            float rw = attrF(el.attrs, L"width", 0), rh = attrF(el.attrs, L"height", 0);
+            float rad = std::max(attrF(el.attrs, L"rx", 0), attrF(el.attrs, L"ry", 0));
+            if (rw > 0 && rh > 0) { GraphicsPath gp; if (rad > 0.1f) addRoundRectPath(gp, rx, ry, rw, rh, std::min(rad, std::min(rw, rh) * 0.5f)); else gp.AddRectangle(RectF(rx, ry, rw, rh)); paintPath(gp, st); }
+        }
+        else if (el.tag == L"circle")
+        {
+            float cx = attrF(el.attrs, L"cx", 0), cy = attrF(el.attrs, L"cy", 0), r = attrF(el.attrs, L"r", 0);
+            if (r > 0) { GraphicsPath gp; gp.AddEllipse(cx - r, cy - r, r * 2, r * 2); paintPath(gp, st); }
+        }
+        else if (el.tag == L"ellipse")
+        {
+            float cx = attrF(el.attrs, L"cx", 0), cy = attrF(el.attrs, L"cy", 0), rx = attrF(el.attrs, L"rx", 0), ry = attrF(el.attrs, L"ry", 0);
+            if (rx > 0 && ry > 0) { GraphicsPath gp; gp.AddEllipse(cx - rx, cy - ry, rx * 2, ry * 2); paintPath(gp, st); }
+        }
+        else if (el.tag == L"line")
+        {
+            GraphicsPath gp;
+            gp.AddLine(attrF(el.attrs, L"x1", 0), attrF(el.attrs, L"y1", 0), attrF(el.attrs, L"x2", 0), attrF(el.attrs, L"y2", 0));
+            st.fill = L"none"; paintPath(gp, st);
+        }
+        else if (el.tag == L"polyline" || el.tag == L"polygon")
+        {
+            std::wstring pts = attrS(el.attrs, L"points");
+            std::vector<PointF> pv; size_t pp = 0; float px = 0, py = 0;
+            while (parseF(pts, pp, px) && parseF(pts, pp, py)) pv.push_back(PointF(px, py));
+            if (pv.size() >= 2)
+            {
+                GraphicsPath gp;
+                if (el.tag == L"polygon") gp.AddPolygon(pv.data(), (INT)pv.size());
+                else gp.AddLines(pv.data(), (INT)pv.size());
+                paintPath(gp, st);
+            }
+        }
+        else if (el.tag == L"path")
+        {
+            std::wstring d = attrS(el.attrs, L"d");
+            if (!d.empty()) { GraphicsPath gp; buildSvgPath(d, gp); paintPath(gp, st); }
+        }
+        else if (el.tag == L"text" && !el.text.empty())
+        {
+            float tx = attrF(el.attrs, L"x", 0), ty = attrF(el.attrs, L"y", 0), fsz = std::max(4.0f, attrF(el.attrs, L"font-size", 16.0f));
+            bool nn = false; std::wstring gi;
+            Color fc = parseColor(st.fill, st.op * st.fop, nn, gi);
+            if (!nn)
+            {
+                Font f(L"Segoe UI", fsz, FontStyleRegular, UnitPixel);
+                SolidBrush tb(fc);
+                StringFormat sf;
+                std::wstring anc = toLowerW(attrS(el.attrs, L"text-anchor"));
+                if (anc == L"middle") sf.SetAlignment(StringAlignmentCenter);
+                else if (anc == L"end") sf.SetAlignment(StringAlignmentFar);
+                g.DrawString(el.text.c_str(), -1, &f, PointF(tx, ty - fsz * 0.85f), &sf, &tb);
+            }
+        }
+        if (!isContainer && !tr.empty()) g.Restore(elemGs);
+        if (isContainer) g.Restore(st.gs);
+    }
+    gSvgCacheBmp = std::move(bmp);
+    gSvgCacheVer = gEdVer;
+    gSvgCachePath = ed.path;
+    gSvgCacheTheme = gThemeIdx;
+    gSvgCacheW = bw; gSvgCacheH = bh;
+}
+static void drawSvgPreview(HDC dc, const RECT &er, const ThemeColors &t)
+{
+    int top = er.top - edPad(), bot = er.bottom;
+    int maxFit = std::clamp(std::min((int)(er.right - er.left - dpx(96)), (int)(bot - top - dpx(120))), dpx(160), 960);
+    if (!gSvgCacheBmp || gSvgCacheVer != gEdVer || gSvgCachePath != ed.path || gSvgCacheTheme != gThemeIdx)
+        renderSvgToCache(t, maxFit);
+    int cx = (er.left + er.right) / 2, cy = (top + bot) / 2;
+    float fit = std::min((float)maxFit / std::max(1.0f, gSvgDocW), (float)maxFit / std::max(1.0f, gSvgDocH));
+    int dw = std::max(16, (int)lroundf(gSvgDocW * fit * gSvgZoom));
+    int dh = std::max(16, (int)lroundf(gSvgDocH * fit * gSvgZoom));
+    int ox = cx - dw / 2 + (int)lroundf(gSvgPanX);
+    int oy = cy - dh / 2 - dpx(14) + (int)lroundf(gSvgPanY);
+    HRGN clipR = CreateRectRgn(er.left, top, er.right, bot);
+    SelectClipRgn(dc, clipR);
+    RECT ir{ox, oy, ox + dw, oy + dh};
+    RECT frame{ir.left - dpx(8), ir.top - dpx(8), ir.right + dpx(8), ir.bottom + dpx(8)};
+    drawShadow(dc, frame, dpx(8));
+    roundFill(dc, frame, dpx(8), t.bgPanel, t.border);
+    int cell = dpx(10);
+    COLORREF cA = isLightEditor() ? RGB(236, 236, 240) : RGB(44, 44, 46);
+    COLORREF cB = isLightEditor() ? RGB(222, 224, 228) : RGB(30, 30, 32);
+    for (int yy = std::max((int)ir.top, top); yy < std::min((int)ir.bottom, bot); yy += cell)
+        for (int xx = std::max((int)ir.left, (int)er.left); xx < std::min((int)ir.right, (int)er.right); xx += cell)
+        {
+            RECT tile{xx, yy, std::min((int)ir.right, xx + cell), std::min((int)ir.bottom, yy + cell)};
+            fillRectFast(dc, tile, (((xx - ir.left) / cell + (yy - ir.top) / cell) & 1) ? cA : cB);
+        }
+    if (gSvgCacheBmp)
+    {
+        Graphics sg(dc); sg.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+        sg.DrawImage(gSvgCacheBmp.get(), (int)ir.left, (int)ir.top, dw, dh);
+    }
+    SelectClipRgn(dc, NULL);
+    DeleteObject(clipR);
+    SelectObject(dc, gFontUI); SetTextColor(dc, t.muted);
+    std::wstring cap = docName() + L"  (" + std::to_wstring((int)lroundf(gSvgDocW)) + L"\u00D7" + std::to_wstring((int)lroundf(gSvgDocH)) + L" \u00B7 " + std::to_wstring((int)lroundf(gSvgZoom * 100.0f)) + L"%)";
+    RECT tr{er.left + dpx(20), bot - dpx(32), er.right - dpx(20), bot - dpx(8)};
+    DrawTextW(dc, cap.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+}
+
 static void drawFlcCanvas(HDC dc, const RECT &er, const ThemeColors &t)
 {
     int top = er.top - edPad(), bot = er.bottom, left = er.left, right = er.right;
@@ -5717,6 +7456,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     int visCols = std::max(8, (int)((er.right - codeX) / gCharW) + 4);
 
     bool flcCanvasMode = (ed.flcType != 0 && !gFlcSource && !ed.isBinary);
+    bool docPreviewMode = (hasDocPreview() && gDocPreview);
     ThemeColors edT = t;
     edT.text = edTextCol(); edT.muted = edMutedCol(); edT.lineHl = edLineHlCol();
     edT.selBg = edSelBgCol(); edT.border = edBorderCol(); edT.accent = edAccentCol();
@@ -5727,15 +7467,19 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         w, h, (int)er.left, (int)er.top, (int)er.right, (int)er.bottom, gDpi, gThemeIdx, gFontPt, gSet.lineHeightPct, gSet.tabSize,
         (int)lround(ed.scrollY), (int)lround(ed.scrollX), ed.cur.row, ed.cur.col, ed.anc.row, ed.anc.col, ed.flcType,
         ed.fileSizeBytes, gEdVer, gSet.wordWrap, gSet.lineHl, gSet.indentGuides, gSet.bracketMatch,
-        gSet.haloMode, gSet.haloNoise, ed.isBinary, ed.isImage, gFlcSource, gFindOpen,
-        (void *)gPreviewImg.get(), (int)lroundf(gFlcPanX), (int)lroundf(gFlcPanY), (int)lroundf(gFlcZoom * 1000.0f),
+        gSet.haloMode, gSet.haloNoise, ed.isBinary, ed.isImage, gFlcSource, docPreviewMode, gFindOpen,
+        (void *)gPreviewImg.get(),
+        isSvgDoc() ? (int)lroundf(gSvgPanX) : (int)lroundf(gFlcPanX),
+        isSvgDoc() ? (int)lroundf(gSvgPanY) : (int)lroundf(gFlcPanY),
+        isSvgDoc() ? (int)lroundf(gSvgZoom * 1000.0f) : (int)lroundf(gFlcZoom * 1000.0f),
+        (int)lround(gMdScrollAnim),
         ed.path, gFindOpen ? gFindQuery : std::wstring()
     };
     bool edCacheHit = (ecW > 0 && ecH > 0 && gEdCacheValid && gEdCacheW == ecW && gEdCacheH == ecH && gEdCacheKey == ck);
 
     // Caret-only dirty-rect fast path (~1.5 KB BitBlt instead of 4-8 MB full-window redraw when idle!)
     // IMPORTANT: returns BEFORE resetting gEdSbTrack/gEdSbThumb/gFlcToggleRc so scrollbar stays grabbable!
-    if (dirtyRc && edCacheHit && !ed.isBinary && !flcCanvasMode && gSecFocus == 0 &&
+    if (dirtyRc && edCacheHit && !ed.isBinary && !flcCanvasMode && !docPreviewMode && gSecFocus == 0 &&
         !gPickOpen && !gSettingsOpen && !gShortcutsOpen && !gModal.active && gMenuOpen < 0 && gCtxOpen == 0 &&
         !gFindOpen && !gGotoOpen && !ed.acOpen && !anyTextInputActive() && gCaretLeadX >= 0.0f &&
         dirtyRc->right > dirtyRc->left && dirtyRc->bottom > dirtyRc->top &&
@@ -5780,7 +7524,9 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     }
 
     gEdSbTrack = gEdSbThumb = {0, 0, 0, 0};
-    gFlcToggleRc = {0, 0, 0, 0};
+    gFlcToggleRc = gPrevToggleRc = gPrevHotZoneRc = gMdSbTrack = gMdSbThumb = {0, 0, 0, 0};
+    if (hasDocPreview())
+        gPrevHotZoneRc = {er.right - dpx(180), er.top - edPad(), er.right, er.top - edPad() + dpx(56)};
 
     if (edCacheHit)
     {
@@ -5790,7 +7536,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     {
         int scrollDy = ck.scrollY - gEdCacheKey.scrollY;
         bool canShift = (ecW > 0 && ecH > 0 && gEdCacheValid && gEdCacheW == ecW && gEdCacheH == ecH &&
-                         !ed.isBinary && !flcCanvasMode && gEdCacheKey.sameExceptScrollY(ck) &&
+                         !ed.isBinary && !flcCanvasMode && !docPreviewMode && gEdCacheKey.sameExceptScrollY(ck) &&
                          scrollDy != 0 && abs(scrollDy) < ecH - dpx(32));
         int drawY0 = ecY, drawY1 = ecY + ecH;
         if (canShift)
@@ -5816,7 +7562,13 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             RECT ecRc{ecX, ecY, ecX + ecW, ecY + ecH};
             fillRectFast(dc, ecRc, t.bgEditor);
         }
-        if (flcCanvasMode)
+        if (docPreviewMode)
+        {
+            if (isSvgDoc()) drawSvgPreview(dc, er, edT);
+            else drawMdPreview(dc, er, edT);
+            if (gSet.haloNoise) applyNoiseRect({er.left, ecY, er.right, er.bottom}, 0, isSvgDoc() ? 0 : (int)lround(gMdScrollAnim));
+        }
+        else if (flcCanvasMode)
         {
             drawFlcCanvas(dc, er, edT);
             if (gSet.haloMode || gSet.haloNoise || isSynthwaveTheme())
@@ -5883,7 +7635,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         else
         {
             // Cached per-line block-comment state: O(1) per frame after first pass!
-            if (ed.isCpp && (!ed.blockCacheValid || ed.blockAt.size() != ed.lines.size()))
+            if (usesCBlockComments(ed.lang) && (!ed.blockCacheValid || ed.blockAt.size() != ed.lines.size()))
             {
                 ed.blockAt.resize(ed.lines.size());
                 bool ib = false;
@@ -5903,7 +7655,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                         }
                         if (!ib && (ln[i] == L'"' || ln[i] == L'\'')) { inStr = ln[i]; continue; }
                         if (i + 1 >= ln.size()) break;
-                        if (!ib && ln[i] == L'/' && ln[i + 1] == L'/') break;
+                        if (ed.lang != LANG_CSS && !ib && ln[i] == L'/' && ln[i + 1] == L'/') break;
                         if (!ib && ln[i] == L'/' && ln[i + 1] == L'*') { ib = true; i++; }
                         else if (ib && ln[i] == L'*' && ln[i + 1] == L'/') { ib = false; i++; }
                     }
@@ -5915,7 +7667,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             bool sel = hasSel();
             if (sel) selRange(selA, selB);
             Pos bmA{-1, -1}, bmB{-1, -1};
-            bool hasBM = ed.isCpp && gSet.bracketMatch && findMatchingBracket(ed.cur, bmA, bmB);
+            bool hasBM = (usesCBlockComments(ed.lang) || ed.lang == LANG_JSON) && gSet.bracketMatch && findMatchingBracket(ed.cur, bmA, bmB);
             if (!gRowClipRgn) gRowClipRgn = CreateRectRgn(0, 0, 1, 1);
             SetDCPenColor(dc, edT.border);
             HGDIOBJ guideOld = SelectObject(dc, GetStockObject(DC_PEN));
@@ -6022,10 +7774,10 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                         TextOutW(dc, drawX0 + (int)s0 * gCharW, textY, ln.data() + s0, (int)maxLen);
                     }
                 }
-                else if (ed.lang == LANG_CPP)
+                else if (usesCBlockComments(ed.lang))
                 {
                     bool inBlock = (r < (int)ed.blockAt.size()) && (ed.blockAt[r] != 0);
-                    drawHighlightedLine(dc, ln, drawX0, textY, edT, inBlock, codeX, rowRight);
+                    drawHighlightedLine(dc, ln, drawX0, textY, edT, inBlock, codeX, rowRight, ed.lang);
                 }
                 else
                 {
@@ -6076,7 +7828,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     }
 
     // Built-in Hyprland / Neovide elastic smear caret (drawn in the EXACT same canvas pass!)
-    if (!ed.isBinary && !flcCanvasMode && gSecFocus == 0 && GetFocus() == hMain && !anyTextInputActive())
+    if (!ed.isBinary && !flcCanvasMode && !docPreviewMode && gSecFocus == 0 && GetFocus() == hMain && !anyTextInputActive())
     {
         float cw = (float)gCaretW, ch = (float)gCaretH;
         int cvr = findVisRow(ed.cur);
@@ -6122,6 +7874,34 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             RECT caretClip{codeX, ecY, (int)er.right, (int)er.bottom};
             drawSmoothCaretBeam(dc, gCaretLeadX, gCaretLeadY, gCaretTrailX, gCaretTrailY,
                                 cw, ch, alpha, edT.text, caretClip);
+        }
+    }
+
+    // Hover-only top-right Code | Preview pill for Markdown (.md) and SVG (.svg)
+    if (hasDocPreview())
+    {
+        int pw = dpx(136), ph = dpx(28);
+        gPrevToggleRc = {er.right - pw - dpx(16), er.top - edPad() + dpx(10), er.right - dpx(16), er.top - edPad() + dpx(10) + ph};
+        if (gPrevToggleAlpha > 0.02f)
+        {
+            float a = gPrevToggleAlpha;
+            auto mx = [&](COLORREF bg, COLORREF fg) {
+                return RGB((int)(GetRValue(bg) + (GetRValue(fg) - GetRValue(bg)) * a),
+                           (int)(GetGValue(bg) + (GetGValue(fg) - GetGValue(bg)) * a),
+                           (int)(GetBValue(bg) + (GetBValue(fg) - GetBValue(bg)) * a));
+            };
+            COLORREF pBg = mx(edT.bgEditor, t.bgPanel), pBr = mx(edT.bgEditor, t.border);
+            COLORREF pAc = mx(edT.bgEditor, t.accent), pMu = mx(edT.bgEditor, t.muted), pTx = mx(edT.bgEditor, t.bgEditor);
+            roundFill(dc, gPrevToggleRc, dpx(7), pBg, pBr);
+            int mid = (gPrevToggleRc.left + gPrevToggleRc.right) / 2;
+            RECT rC{gPrevToggleRc.left + dpx(3), gPrevToggleRc.top + dpx(3), mid, gPrevToggleRc.bottom - dpx(3)};
+            RECT rP{mid, gPrevToggleRc.top + dpx(3), gPrevToggleRc.right - dpx(3), gPrevToggleRc.bottom - dpx(3)};
+            roundFill(dc, gDocPreview ? rP : rC, dpx(5), pAc);
+            SelectObject(dc, gFontUI);
+            SetTextColor(dc, gDocPreview ? pMu : pTx);
+            DrawTextW(dc, L"Code", -1, &rC, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SetTextColor(dc, gDocPreview ? pTx : pMu);
+            DrawTextW(dc, L"Preview", -1, &rP, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     }
 
@@ -7933,6 +9713,37 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (gExpOpen && !gExpRoot.empty()) easeScroll(gExpScrollAnim, gExpScroll);
         if (gPickOpen) easeScroll(gPickScrollAnim, gPickScroll);
         if (gQuickOpen) easeScroll(gQuickScrollAnim, gQuickScroll);
+        if (hasDocPreview() && gDocPreview && isMdDoc()) easeScroll(gMdScrollAnim, gMdScroll);
+        // Smooth fade for hover-only top-right Code | Preview toggle
+        {
+            float tgtA = (hasDocPreview() && gPrevHoverZone) ? 1.0f : 0.0f;
+            if (fabsf(tgtA - gPrevToggleAlpha) > 0.008f)
+            {
+                gPrevToggleAlpha += (tgtA - gPrevToggleAlpha) * (1.0f - expf(-20.0f * dt));
+                if (fabsf(tgtA - gPrevToggleAlpha) < 0.015f) gPrevToggleAlpha = tgtA;
+                needPaint = true;
+            }
+            else if (gPrevToggleAlpha != tgtA) { gPrevToggleAlpha = tgtA; needPaint = true; }
+        }
+        // Auto-reload Markdown/SVG from disk every ~0.5s when clean and viewing Preview
+        if (hasDocPreview() && gDocPreview && !ed.path.empty() && !ed.dirty && (now - gLastAutoReloadSec) >= 0.5)
+        {
+            gLastAutoReloadSec = now;
+            ULONGLONG mt = fileMtime(ed.path);
+            if (mt != 0 && mt != ed.diskMtime)
+            {
+                std::wstring fresh;
+                if (readFileUtf8Wide(ed.path, fresh))
+                {
+                    setLinesFromWide(fresh);
+                    ed.fileSizeBytes = (long long)fresh.size();
+                    ed.diskMtime = mt;
+                    clampPos(ed.cur); clampPos(ed.anc);
+                    ed.blockCacheValid = false; gVisValid = false; gEdVer++;
+                    needPaint = true;
+                }
+            }
+        }
         if (gSecOpen)
         {
             if (gSecTab == 1 && !gTermTabs.empty()) easeScroll(curTerm().scrollAnim, curTerm().scroll);
@@ -8121,7 +9932,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
         }
         // Smart idle caret throttling: Solid=0 Hz, Classic blink=2 Hz, Smooth breathe=~30 Hz (caret-only dirty rect!)
-        bool edCaretVis = !ed.isBinary && !(ed.flcType != 0 && !gFlcSource) && gSecFocus == 0 &&
+        bool edCaretVis = !ed.isBinary && !(ed.flcType != 0 && !gFlcSource) && !(hasDocPreview() && gDocPreview) && gSecFocus == 0 &&
                           !gPickOpen && !gSettingsOpen && !gShortcutsOpen && gMenuOpen < 0 && gCtxOpen == 0 && GetFocus() == h &&
                           !anyTextInputActive();
         bool caretOnly = false;
@@ -8842,6 +10653,38 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
         }
         gSecFocus = 0;
+        // Hover-only top-right Code | Preview toggle for Markdown & SVG
+        if (hasDocPreview() && gPrevToggleAlpha > 0.05f && PtInRect(&gPrevToggleRc, pt))
+        {
+            int mid = (gPrevToggleRc.left + gPrevToggleRc.right) / 2;
+            gDocPreview = (mx >= mid);
+            InvalidateRect(h, NULL, FALSE);
+            return 0;
+        }
+        if (hasDocPreview() && gDocPreview)
+        {
+            if (isSvgDoc())
+            {
+                gSvgPanning = true; gSvgGrabX = mx; gSvgGrabY = my;
+                gSvgGrabPX = gSvgPanX; gSvgGrabPY = gSvgPanY;
+                SetCapture(h);
+            }
+            else if (PtInRect(&gMdSbTrack, pt))
+            {
+                gMdSbDrag = true; gSbGrabY = my; gSbGrabScroll = gMdScroll;
+                if (!PtInRect(&gMdSbThumb, pt))
+                {
+                    int th = std::max(1, (int)(gMdSbTrack.bottom - gMdSbTrack.top));
+                    double frac = std::clamp((double)(my - gMdSbTrack.top) / th, 0.0, 1.0);
+                    gMdScroll = (int)(frac * std::max(0, gMdTotalH - th));
+                    gMdScrollAnim = (double)gMdScroll;
+                    gSbGrabScroll = gMdScroll;
+                }
+                SetCapture(h);
+            }
+            InvalidateRect(h, NULL, FALSE);
+            return 0;
+        }
         // Floating Canvas | Source pill & pan on .flc1/.flc2/.flc3 canvas
         if (ed.flcType != 0 && !ed.isBinary && PtInRect(&gFlcToggleRc, pt))
         {
@@ -8891,7 +10734,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (ed.isBinary || gShortcutsOpen || gQuickOpen || gCtxOpen != 0 ||
             (gFindOpen && (PtInRect(&gFindInputRc, POINT{mx, my}) || (gReplaceOpen && (PtInRect(&gReplaceInputRc, POINT{mx, my}) || PtInRect(&gReplaceBtnRc, POINT{mx, my}) || PtInRect(&gReplaceAllBtnRc, POINT{mx, my}))))) ||
             (gSecOpen && PtInRect(&gSecRect, POINT{mx, my})) ||
-            (ed.flcType != 0 && !gFlcSource))
+            (ed.flcType != 0 && !gFlcSource) || (hasDocPreview() && gDocPreview))
             return 0;
         Pos p = hitTest(mx, my);
         const std::wstring &ln = ed.lines[p.row];
@@ -8918,6 +10761,22 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             int val = std::clamp((int)lround(frac * 40.0) * 5, 0, 200);
             if (gSet.haloUiPct != val) { gSet.haloUiPct = val; InvalidateRect(h, NULL, FALSE); }
             return 0;
+        }
+        if (gSvgPanning)
+        {
+            gSvgPanX = gSvgGrabPX + (float)(mx - gSvgGrabX);
+            gSvgPanY = gSvgGrabPY + (float)(my - gSvgGrabY);
+            InvalidateRect(h, NULL, FALSE); return 0;
+        }
+        if (gMdSbDrag)
+        {
+            int trackH = std::max(1, (int)(gMdSbTrack.bottom - gMdSbTrack.top));
+            int thH = std::max(1, (int)(gMdSbThumb.bottom - gMdSbThumb.top));
+            int maxS = std::max(0, gMdTotalH - trackH);
+            double ns = gSbGrabScroll + (double)(my - gSbGrabY) * maxS / std::max(1, trackH - thH);
+            gMdScroll = std::clamp((int)lround(ns), 0, maxS);
+            gMdScrollAnim = (double)gMdScroll;
+            InvalidateRect(h, NULL, FALSE); return 0;
         }
         if (gFlcPanning)
         {
@@ -9125,7 +10984,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 if (idx >= 0 && idx < (int)list.size()) neh = idx;
             }
         }
+        else if (PtInRect(&gMdSbTrack, pt)) nsb = 3;
         else if (PtInRect(&gEdSbTrack, pt)) nsb = 1;
+        bool nPrevHov = hasDocPreview() && !gSettingsOpen && !gShortcutsOpen && !gPickOpen && !gQuickOpen && gMenuOpen < 0 && gCtxOpen == 0 && PtInRect(&gPrevHotZoneRc, pt);
+        if (nPrevHov != gPrevHoverZone) { gPrevHoverZone = nPrevHov; InvalidateRect(h, NULL, FALSE); }
         if (nh != gTopHover || nsh != gSetHover || nmh != gMenuHover || neh != gExpHover || nbh != gExpBtnHover || nch != gCtxHover || nsb != gSbHover || nsec != gSecHover || npkh != gPickHover || npkb != gPickBtnHover)
         {
             gTopHover = nh; gSetHover = nsh; gMenuHover = nmh; gExpHover = neh; gExpBtnHover = nbh; gCtxHover = nch; gSbHover = nsb; gSecHover = nsec; gPickHover = npkh; gPickBtnHover = npkb;
@@ -9135,16 +10997,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     case WM_MOUSELEAVE:
         gMouseTrack = false;
-        if (gTopHover != -1 || gSetHover != -1 || gMenuHover != -1 || gExpHover != -1 || gExpBtnHover != -1 || gCtxHover != -1 || gSbHover != 0 || gSecHover != -1 || gPickHover != -1 || gPickBtnHover != -1)
+        if (gTopHover != -1 || gSetHover != -1 || gMenuHover != -1 || gExpHover != -1 || gExpBtnHover != -1 || gCtxHover != -1 || gSbHover != 0 || gSecHover != -1 || gPickHover != -1 || gPickBtnHover != -1 || gPrevHoverZone)
         {
             gTopHover = gSetHover = gMenuHover = gExpHover = gExpBtnHover = gCtxHover = gSecHover = gPickHover = gPickBtnHover = -1;
-            gSbHover = 0;
+            gSbHover = 0; gPrevHoverZone = false;
             InvalidateRect(h, NULL, FALSE);
         }
         return 0;
     case WM_LBUTTONUP:
         if (gSetSliderDrag) { gSetSliderDrag = 0; saveSettings(); ReleaseCapture(); InvalidateRect(h, NULL, FALSE); return 0; }
-        if (gFlcPanning) { gFlcPanning = false; ReleaseCapture(); return 0; }
+        if (gFlcPanning || gSvgPanning) { gFlcPanning = gSvgPanning = false; ReleaseCapture(); return 0; }
         if (gSecResizing) { gSecResizing = false; saveSettings(); ReleaseCapture(); return 0; }
         if (gSecDockDrag)
         {
@@ -9152,7 +11014,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             gSecDockDrag = gSecDockActive = false;
             ReleaseCapture(); InvalidateRect(h, NULL, FALSE); return 0;
         }
-        if (gEdSbDrag || gExpSbDrag) { gEdSbDrag = gExpSbDrag = false; ReleaseCapture(); InvalidateRect(h, NULL, FALSE); return 0; }
+        if (gEdSbDrag || gExpSbDrag || gMdSbDrag) { gEdSbDrag = gExpSbDrag = gMdSbDrag = false; ReleaseCapture(); InvalidateRect(h, NULL, FALSE); return 0; }
         if (gExpResizing) { gExpResizing = false; saveSettings(); ReleaseCapture(); return 0; }
         if (gExpDockDrag)
         {
@@ -9239,6 +11101,25 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 sc = std::clamp(sc - step, 0, maxS);
                 follow = (sc >= maxS);
                 InvalidateRect(h, NULL, FALSE);
+            }
+            return 0;
+        }
+        if (hasDocPreview() && gDocPreview)
+        {
+            if (isSvgDoc()) { gSvgZoom = std::clamp(gSvgZoom * (delta > 0 ? 1.12f : 0.89f), 0.2f, 8.0f); InvalidateRect(h, NULL, FALSE); }
+            else
+            {
+                RECT cr{}; GetClientRect(h, &cr);
+                RECT er = edRect(cr.right, cr.bottom);
+                int vh = std::max(1, (int)(er.bottom - (er.top - edPad())));
+                gMdWheelAcc += delta;
+                int step = gMdWheelAcc / 40;
+                gMdWheelAcc -= step * 40;
+                if (step != 0)
+                {
+                    gMdScroll = std::clamp(gMdScroll - step * dpx(24), 0, std::max(0, gMdTotalH - vh));
+                    InvalidateRect(h, NULL, FALSE);
+                }
             }
             return 0;
         }
@@ -9355,6 +11236,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 }
                 if (PtInRect(&gSecRect, pt)) { SetCursor(LoadCursorW(NULL, IDC_IBEAM)); return TRUE; }
             }
+            if (hasDocPreview() && gPrevToggleAlpha > 0.05f && PtInRect(&gPrevToggleRc, pt)) { SetCursor(LoadCursorW(NULL, IDC_HAND)); return TRUE; }
+            if (hasDocPreview() && gDocPreview) { SetCursor(LoadCursorW(NULL, isSvgDoc() ? IDC_SIZEALL : IDC_ARROW)); return TRUE; }
             if (ed.flcType != 0 && !ed.isBinary && PtInRect(&gFlcToggleRc, pt)) { SetCursor(LoadCursorW(NULL, IDC_HAND)); return TRUE; }
             if (ed.flcType != 0 && !gFlcSource && !ed.isBinary) { SetCursor(LoadCursorW(NULL, IDC_SIZEALL)); return TRUE; }
             if (PtInRect(&gEdSbTrack, pt)) { SetCursor(LoadCursorW(NULL, IDC_ARROW)); return TRUE; }
@@ -9421,7 +11304,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         }
         gExpFocus = false;
-        if (ed.isBinary || (ed.flcType != 0 && !gFlcSource)) return 0;
+        if (ed.isBinary || (ed.flcType != 0 && !gFlcSource) || (hasDocPreview() && gDocPreview)) return 0;
         if (gSet.autoClose && !hasSel() && isCloseDelim(ch) && ed.cur.col < (int)ed.lines[ed.cur.row].size() &&
             ed.lines[ed.cur.row][ed.cur.col] == ch)
         {
@@ -9953,7 +11836,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0;
             }
         }
-        if (ed.isBinary || (ed.flcType != 0 && !gFlcSource)) return 0;
+        if (ed.isBinary || (ed.flcType != 0 && !gFlcSource) || (hasDocPreview() && gDocPreview)) return 0;
         if (w == VK_F3) { jumpFind(shift); InvalidateRect(h, NULL, FALSE); return 0; }
         if (w == VK_LEFT) { if (ed.cur.col > 0) ed.cur.col = prevCodePoint(ed.lines[ed.cur.row], ed.cur.col); else if (ed.cur.row > 0) { ed.cur.row--; ed.cur.col = (int)ed.lines[ed.cur.row].size(); } if (!shift) ed.anc = ed.cur; ed.acOpen = false; }
         else if (w == VK_RIGHT) { if (ed.cur.col < (int)ed.lines[ed.cur.row].size()) ed.cur.col = nextCodePoint(ed.lines[ed.cur.row], ed.cur.col); else if (ed.cur.row + 1 < (int)ed.lines.size()) { ed.cur.row++; ed.cur.col = 0; } if (!shift) ed.anc = ed.cur; ed.acOpen = false; }
