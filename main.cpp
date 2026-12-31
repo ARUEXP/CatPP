@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cwctype>
+#include <deque>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -340,7 +341,7 @@ static inline bool matchCombo(const KeyCombo &kc, WPARAM w, bool ctrl, bool shif
 // ---------------------------------------------------------------------------
 // Built-in Snippets (C/C++/Headers, Objective-C, GLSL, HLSL, Markdown, SVG)
 // ---------------------------------------------------------------------------
-enum SnipGroup : uint8_t { SNIP_CPP = 0, SNIP_OBJC = 1, SNIP_GLSL = 2, SNIP_HLSL = 3, SNIP_MD = 4, SNIP_SVG = 5 };
+enum SnipGroup : uint8_t { SNIP_CPP = 0, SNIP_OBJC = 1, SNIP_GLSL = 2, SNIP_HLSL = 3, SNIP_MD = 4, SNIP_SVG = 5, SNIP_CMAKE = 6 };
 struct Snippet { const wchar_t *trigger; const wchar_t *desc; const wchar_t *tpl; uint8_t group = SNIP_CPP; };
 
 static const std::vector<Snippet> &builtinSnippets()
@@ -553,7 +554,113 @@ static const std::vector<Snippet> &builtinSnippets()
         {L"card", L"Gradient SVG card sample", L"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 180\" width=\"320\" height=\"180\">\n  <defs>\n    <linearGradient id=\"bg\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#2b2d42\" />\n      <stop offset=\"100%\" stop-color=\"#1a1b26\" />\n    </linearGradient>\n  </defs>\n  <rect x=\"8\" y=\"8\" width=\"304\" height=\"164\" rx=\"16\" fill=\"url(#bg)\" stroke=\"#414868\" stroke-width=\"2\" />\n  <circle cx=\"64\" cy=\"90\" r=\"28\" fill=\"#7aa2f7\" />\n  <text x=\"112\" y=\"96\" font-size=\"22\" fill=\"#c0caf5\">|CatPP SVG</text>\n</svg>", SNIP_SVG},
         {L"arrow", L"Simple arrow path", L"<path d=\"M |4 12 L 20 12 M 14 6 L 20 12 L 14 18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" />", SNIP_SVG},
         {L"star", L"5-point star polygon", L"<polygon points=\"|50,5 61,35 95,35 67,57 78,90 50,70 22,90 33,57 5,35 39,35\" fill=\"#fede5d\" />", SNIP_SVG},
-        {L"check", L"Checkmark path", L"<path d=\"M |5 13 L 10 18 L 19 6\" fill=\"none\" stroke=\"#50fa7b\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" />", SNIP_SVG}
+        {L"check", L"Checkmark path", L"<path d=\"M |5 13 L 10 18 L 19 6\" fill=\"none\" stroke=\"#50fa7b\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" />", SNIP_SVG},
+        // OpenGL / GLAD / GLFW (C & C++)
+        {L"gladinc", L"#include <glad/glad.h> (GLAD 1)", L"#include <glad/glad.h>\n#include <GLFW/glfw3.h>\n|", SNIP_CPP},
+        {L"glad2inc", L"#include <glad/gl.h> (GLAD 2)", L"#include <glad/gl.h>\n#include <GLFW/glfw3.h>\n|", SNIP_CPP},
+        {L"gladload", L"GLAD 1 loader check", L"if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {\n    std::cerr << \"Failed to initialize GLAD\\n\";\n    glfwTerminate();\n    return -1;\n}|", SNIP_CPP},
+        {L"glad2load", L"GLAD 2 loader check", L"if (!gladLoadGL(glfwGetProcAddress)) {\n    std::cerr << \"Failed to initialize GLAD\\n\";\n    glfwTerminate();\n    return -1;\n}|", SNIP_CPP},
+        {L"glfwinc", L"#include <GLFW/glfw3.h>", L"#include <GLFW/glfw3.h>\n|", SNIP_CPP},
+        {L"glfwinit", L"GLFW init + OpenGL 3.3 Core hints", L"if (!glfwInit()) {\n    std::cerr << \"Failed to initialize GLFW\\n\";\n    return -1;\n}\nglfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, |3);\nglfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);\nglfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);", SNIP_CPP},
+        {L"glfwwin", L"Create GLFW window + make current", L"GLFWwindow* window = glfwCreateWindow(|1280, 720, \"OpenGL Window\", nullptr, nullptr);\nif (!window) {\n    std::cerr << \"Failed to create GLFW window\\n\";\n    glfwTerminate();\n    return -1;\n}\nglfwMakeContextCurrent(window);\nglfwSwapInterval(1);", SNIP_CPP},
+        {L"glfwloop", L"GLFW main render loop", L"while (!glfwWindowShouldClose(window)) {\n    glClearColor(0.08f, 0.09f, 0.11f, 1.0f);\n    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);\n    |\n    glfwSwapBuffers(window);\n    glfwPollEvents();\n}", SNIP_CPP},
+        {L"glfwresize", L"GLFW framebuffer resize callback", L"void framebufferSizeCallback(GLFWwindow*, int width, int height) {\n    glViewport(0, 0, width, height);\n}|", SNIP_CPP},
+        {L"glfwkey", L"GLFW key callback (Esc closes)", L"void keyCallback(GLFWwindow* window, int key, int, int action, int) {\n    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)\n        glfwSetWindowShouldClose(window, GLFW_TRUE);\n    |\n}", SNIP_CPP},
+        {L"glfwmouse", L"GLFW cursor position callback", L"void cursorPosCallback(GLFWwindow*, double xpos, double ypos) {\n    |\n}", SNIP_CPP},
+        {L"glfwscroll", L"GLFW scroll wheel callback", L"void scrollCallback(GLFWwindow*, double xoff, double yoff) {\n    |\n}", SNIP_CPP},
+        {L"glfwcleanup", L"Destroy GLFW window & terminate", L"glfwDestroyWindow(window);\nglfwTerminate();|", SNIP_CPP},
+        {L"glfwmain", L"Complete OpenGL 3.3 + GLFW + GLAD app", L"#include <glad/glad.h>\n#include <GLFW/glfw3.h>\n#include <iostream>\n\nstatic void framebufferSizeCallback(GLFWwindow*, int w, int h) { glViewport(0, 0, w, h); }\n\nint main() {\n    if (!glfwInit()) return -1;\n    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);\n    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);\n    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);\n    GLFWwindow* window = glfwCreateWindow(1280, 720, \"|App\", nullptr, nullptr);\n    if (!window) { glfwTerminate(); return -1; }\n    glfwMakeContextCurrent(window);\n    glfwSwapInterval(1);\n    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {\n        std::cerr << \"Failed to initialize GLAD\\n\";\n        glfwDestroyWindow(window);\n        glfwTerminate();\n        return -1;\n    }\n    glfwSetFramebufferSizeCallback(window, framebufferSizeCallback);\n    while (!glfwWindowShouldClose(window)) {\n        if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)\n            glfwSetWindowShouldClose(window, GLFW_TRUE);\n        glClearColor(0.08f, 0.09f, 0.12f, 1.0f);\n        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);\n        glfwSwapBuffers(window);\n        glfwPollEvents();\n    }\n    glfwDestroyWindow(window);\n    glfwTerminate();\n    return 0;\n}", SNIP_CPP},
+        {L"glvao", L"Create VAO + VBO + attrib 0", L"GLuint vao = 0, vbo = 0;\nglGenVertexArrays(1, &vao);\nglGenBuffers(1, &vbo);\nglBindVertexArray(vao);\nglBindBuffer(GL_ARRAY_BUFFER, vbo);\nglBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);\nglVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);\nglEnableVertexAttribArray(0);\n|", SNIP_CPP},
+        {L"glvbo", L"Create & upload VBO", L"GLuint vbo = 0;\nglGenBuffers(1, &vbo);\nglBindBuffer(GL_ARRAY_BUFFER, vbo);\nglBufferData(GL_ARRAY_BUFFER, sizeof(|vertices), vertices, GL_STATIC_DRAW);", SNIP_CPP},
+        {L"glebo", L"Create & upload EBO index buffer", L"GLuint ebo = 0;\nglGenBuffers(1, &ebo);\nglBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);\nglBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(|indices), indices, GL_STATIC_DRAW);", SNIP_CPP},
+        {L"glattrib", L"glVertexAttribPointer + enable", L"glVertexAttribPointer(|0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);\nglEnableVertexAttribArray(0);", SNIP_CPP},
+        {L"glshader", L"Compile GLSL shader with log check", L"GLuint compileShader(GLenum type, const char* source) {\n    GLuint shader = glCreateShader(type);\n    glShaderSource(shader, 1, &source, nullptr);\n    glCompileShader(shader);\n    GLint success = 0;\n    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);\n    if (!success) {\n        char infoLog[512];\n        glGetShaderInfoLog(shader, sizeof(infoLog), nullptr, infoLog);\n        std::cerr << \"Shader compile error:\\n\" << infoLog << '\\n';\n        glDeleteShader(shader);\n        return 0;\n    }\n    return shader;\n}|", SNIP_CPP},
+        {L"glprog", L"Link GLSL shader program with log", L"GLuint linkProgram(GLuint vs, GLuint fs) {\n    GLuint prog = glCreateProgram();\n    glAttachShader(prog, vs);\n    glAttachShader(prog, fs);\n    glLinkProgram(prog);\n    GLint success = 0;\n    glGetProgramiv(prog, GL_LINK_STATUS, &success);\n    if (!success) {\n        char infoLog[512];\n        glGetProgramInfoLog(prog, sizeof(infoLog), nullptr, infoLog);\n        std::cerr << \"Program link error:\\n\" << infoLog << '\\n';\n        glDeleteProgram(prog);\n        return 0;\n    }\n    return prog;\n}|", SNIP_CPP},
+        {L"gltex2d", L"Create & configure 2D texture", L"GLuint tex = 0;\nglGenTextures(1, &tex);\nglBindTexture(GL_TEXTURE_2D, tex);\nglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);\nglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);\nglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);\nglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);\nglTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, |w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);\nglGenerateMipmap(GL_TEXTURE_2D);", SNIP_CPP},
+        {L"glfbo", L"Create FBO + color tex + depth RBO", L"GLuint fbo = 0, colorTex = 0, rbo = 0;\nglGenFramebuffers(1, &fbo);\nglBindFramebuffer(GL_FRAMEBUFFER, fbo);\nglGenTextures(1, &colorTex);\nglBindTexture(GL_TEXTURE_2D, colorTex);\nglTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, |w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);\nglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);\nglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);\nglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);\nglGenRenderbuffers(1, &rbo);\nglBindRenderbuffer(GL_RENDERBUFFER, rbo);\nglRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);\nglFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, rbo);\nif (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)\n    std::cerr << \"Framebuffer incomplete!\\n\";\nglBindFramebuffer(GL_FRAMEBUFFER, 0);", SNIP_CPP},
+        {L"glclear", L"glClearColor + glClear", L"glClearColor(|0.1f, 0.1f, 0.12f, 1.0f);\nglClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);", SNIP_CPP},
+        {L"gldraw", L"Bind VAO + glDrawArrays", L"glBindVertexArray(|vao);\nglDrawArrays(GL_TRIANGLES, 0, 3);", SNIP_CPP},
+        {L"gldrawidx", L"Bind VAO + glDrawElements", L"glBindVertexArray(|vao);\nglDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, 0);", SNIP_CPP},
+        {L"glunif", L"Set mat4 uniform", L"glUniformMatrix4fv(glGetUniformLocation(program, \"|uMVP\"), 1, GL_FALSE, &mvp[0][0]);", SNIP_CPP},
+        {L"glblend", L"Enable standard alpha blending", L"glEnable(GL_BLEND);\nglBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);|", SNIP_CPP},
+        {L"gldepth", L"Enable depth test + backface cull", L"glEnable(GL_DEPTH_TEST);\nglEnable(GL_CULL_FACE);\nglCullFace(GL_BACK);|", SNIP_CPP},
+        {L"glcb", L"OpenGL 4.3+ debug callback", L"void APIENTRY glDebugCb(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar* msg, const void*) {\n    if (severity == GL_DEBUG_SEVERITY_NOTIFICATION) return;\n    std::cerr << \"[GL \" << id << \"] \" << msg << '\\n';\n}\n// glEnable(GL_DEBUG_OUTPUT); glDebugMessageCallback(glDebugCb, nullptr);|", SNIP_CPP},
+        // GLSL extras
+        {L"ssbo", L"Shader Storage Buffer Object", L"layout (std430, binding = 0) buffer | {\n    vec4 data[];\n};", SNIP_GLSL},
+        {L"mvp", L"gl_Position = uMVP * vec4(aPos, 1.0)", L"gl_Position = uProj * uView * uModel * vec4(|aPos, 1.0);", SNIP_GLSL},
+        {L"texel", L"Sample 2D texture", L"texture(|uTex, vUV)", SNIP_GLSL},
+        {L"gamma", L"Linear to sRGB gamma correction", L"pow(max(|color, vec3(0.0)), vec3(1.0 / 2.2))", SNIP_GLSL},
+        // CMake (CMakeLists.txt, .cmake, .cmake.in)
+        {L"cmmin", L"cmake_minimum_required(VERSION 3.20)", L"cmake_minimum_required(VERSION |3.20)", SNIP_CMAKE},
+        {L"cmproj", L"project(... LANGUAGES C CXX)", L"project(|app LANGUAGES C CXX)", SNIP_CMAKE},
+        {L"cmcpp", L"C++20 + compile_commands.json", L"set(CMAKE_CXX_STANDARD |20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nset(CMAKE_EXPORT_COMPILE_COMMANDS ON)", SNIP_CMAKE},
+        {L"cmexec", L"add_executable target", L"add_executable(|app\n    src/main.cpp\n)", SNIP_CMAKE},
+        {L"cmlib", L"add_library STATIC", L"add_library(|mylib STATIC\n    src/lib.cpp\n)", SNIP_CMAKE},
+        {L"cmopts", L"option(NAME desc OFF)", L"option(|ENABLE_FEATURE \"Enable feature\" OFF)", SNIP_CMAKE},
+        {L"cmsubdir", L"add_subdirectory(...)", L"add_subdirectory(|third_party/lib)", SNIP_CMAKE},
+        {L"cminc", L"target_include_directories PRIVATE", L"target_include_directories(|app PRIVATE\n    src\n)", SNIP_CMAKE},
+        {L"cmlink", L"target_link_libraries PRIVATE", L"target_link_libraries(|app PRIVATE\n    glfw\n    opengl32\n)", SNIP_CMAKE},
+        {L"cmdefs", L"target_compile_definitions PRIVATE", L"target_compile_definitions(|app PRIVATE\n    NOMINMAX\n)", SNIP_CMAKE},
+        {L"cmflags", L"target_compile_options warnings", L"target_compile_options(|app PRIVATE -Wall -Wextra)", SNIP_CMAKE},
+        {L"cmglfw", L"Vendored GLFW (skip docs/tests/examples)", L"set(GLFW_BUILD_DOCS OFF CACHE BOOL \"\" FORCE)\nset(GLFW_BUILD_TESTS OFF CACHE BOOL \"\" FORCE)\nset(GLFW_BUILD_EXAMPLES OFF CACHE BOOL \"\" FORCE)\nadd_subdirectory(|third_party/glfw)", SNIP_CMAKE},
+        {L"cmglad", L"Auto-detect GLAD 1 / GLAD 2 source", L"if(EXISTS \"${CMAKE_CURRENT_SOURCE_DIR}/third_party/glad/src/gl.c\")\n    set(GLAD_SRC \"third_party/glad/src/gl.c\")\nelse()\n    set(GLAD_SRC \"third_party/glad/src/glad.c\")\nendif()\ntarget_sources(|app PRIVATE \"${GLAD_SRC}\")\ntarget_include_directories(app PRIVATE \"third_party/glad/include\")", SNIP_CMAKE},
+        {L"cmgl", L"find_package(OpenGL) + link", L"find_package(OpenGL REQUIRED)\ntarget_link_libraries(|app PRIVATE OpenGL::GL)", SNIP_CMAKE},
+        {L"cmfetch", L"FetchContent_Declare + MakeAvailable", L"include(FetchContent)\nFetchContent_Declare(\n    |glfw\n    GIT_REPOSITORY https://github.com/glfw/glfw.git\n    GIT_TAG 3.4\n)\nFetchContent_MakeAvailable(glfw)", SNIP_CMAKE},
+        {L"cmcopy", L"Post-build copy shaders/assets to target dir", L"add_custom_command(TARGET |app POST_BUILD\n    COMMAND ${CMAKE_COMMAND} -E copy_directory\n        \"${CMAKE_CURRENT_SOURCE_DIR}/shaders\"\n        \"$<TARGET_FILE_DIR:app>/shaders\"\n)", SNIP_CMAKE},
+        {L"cmcfg", L"configure_file(... @ONLY) for .in", L"configure_file(\n    \"${CMAKE_CURRENT_SOURCE_DIR}/|config.h.in\"\n    \"${CMAKE_CURRENT_BINARY_DIR}/config.h\"\n    @ONLY\n)", SNIP_CMAKE},
+        {L"cmwin", L"Windows system libs (gdi32/user32/shell32)", L"if(WIN32)\n    target_link_libraries(|app PRIVATE opengl32 gdi32 user32 shell32)\nendif()", SNIP_CMAKE},
+        {L"cmtest", L"enable_testing + add_test", L"enable_testing()\nadd_test(NAME |unit COMMAND app_tests)", SNIP_CMAKE},
+        {L"cmopengl", L"Full OpenGL + GLFW + GLAD CMakeLists.txt", L"cmake_minimum_required(VERSION 3.20)\nproject(|app LANGUAGES C CXX)\n\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nset(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n\nset(GLFW_BUILD_DOCS OFF CACHE BOOL \"\" FORCE)\nset(GLFW_BUILD_TESTS OFF CACHE BOOL \"\" FORCE)\nset(GLFW_BUILD_EXAMPLES OFF CACHE BOOL \"\" FORCE)\nadd_subdirectory(third_party/glfw)\n\nadd_executable(${PROJECT_NAME}\n    src/main.cpp\n    third_party/glad/src/glad.c\n)\ntarget_include_directories(${PROJECT_NAME} PRIVATE\n    third_party/glad/include\n)\nif(WIN32)\n    target_link_libraries(${PROJECT_NAME} PRIVATE glfw opengl32 gdi32 user32 shell32)\nelse()\n    find_package(OpenGL REQUIRED)\n    target_link_libraries(${PROJECT_NAME} PRIVATE glfw OpenGL::GL)\nendif()", SNIP_CMAKE},
+        // Plain-English Beginner C++ Snippets
+        {L"hello", L"Hello World program (beginner)", L"#include <iostream>\n\nint main() {\n    std::cout << \"|Hello, World!\\n\";\n    return 0;\n}", SNIP_CPP},
+        {L"print", L"Print text with newline", L"std::cout << | << '\\n';", SNIP_CPP},
+        {L"ask", L"Ask user & read input", L"std::cout << \"|Enter value: \";\nstd::cin >> value;", SNIP_CPP},
+        {L"input", L"Read input into variable", L"std::cin >> |;", SNIP_CPP},
+        {L"readstr", L"Read full line with spaces", L"std::string |line;\nstd::getline(std::cin, line);", SNIP_CPP},
+        {L"num", L"Whole number variable (int)", L"int |x = 0;", SNIP_CPP},
+        {L"dec", L"Decimal variable (double)", L"double |x = 0.0;", SNIP_CPP},
+        {L"text", L"Text variable (string)", L"std::string |s = \"\";", SNIP_CPP},
+        {L"flag", L"True/false variable (bool)", L"bool |ok = false;", SNIP_CPP},
+        {L"yesno", L"Simple if / else choice", L"if (|) {\n    \n} else {\n    \n}", SNIP_CPP},
+        {L"loop", L"Repeat N times", L"for (int i = 0; i < |10; i++) {\n    \n}", SNIP_CPP},
+        {L"foreach", L"Go through every item", L"for (const auto& |item : items) {\n    \n}", SNIP_CPP},
+        {L"wait", L"Pause for milliseconds", L"std::this_thread::sleep_for(std::chrono::milliseconds(|100));", SNIP_CPP},
+        {L"timer", L"Measure elapsed time (ms)", L"auto t0 = std::chrono::steady_clock::now();\n|\nauto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();\nstd::cout << ms << \" ms\\n\";", SNIP_CPP},
+        {L"rand", L"Random integer in [lo, hi]", L"std::mt19937 rng(std::random_device{}());\nstd::uniform_int_distribution<int> dist(|1, 100);\nint val = dist(rng);", SNIP_CPP},
+        {L"readfile", L"Read text file line by line", L"std::ifstream in(\"|file.txt\");\nstd::string line;\nwhile (std::getline(in, line)) {\n    \n}", SNIP_CPP},
+        {L"writefile", L"Write text to file", L"std::ofstream out(\"|file.txt\");\nout << \"hello\\n\";", SNIP_CPP},
+        {L"split", L"Split string by space", L"std::istringstream iss(|text);\nstd::vector<std::string> parts;\nfor (std::string w; iss >> w;) parts.push_back(w);", SNIP_CPP},
+        {L"swap", L"Swap two values", L"std::swap(|a, b);", SNIP_CPP},
+        {L"clamp", L"Keep value in [lo, hi]", L"std::clamp(|x, lo, hi)", SNIP_CPP},
+        {L"prime", L"Check if number is prime", L"bool isPrime(long long n) {\n    if (n < 2) return false;\n    for (long long i = 2; i * i <= n; i++)\n        if (n % i == 0) return false;\n    return true;\n}|", SNIP_CPP},
+        {L"gcd", L"Greatest common divisor", L"std::gcd(|a, b)", SNIP_CPP},
+        {L"lcm", L"Least common multiple", L"std::lcm(|a, b)", SNIP_CPP},
+        {L"binary", L"Binary search in sorted vector", L"int lo = 0, hi = (int)a.size() - 1, idx = -1;\nwhile (lo <= hi) {\n    int mid = lo + (hi - lo) / 2;\n    if (a[mid] == |target) { idx = mid; break; }\n    if (a[mid] < target) lo = mid + 1; else hi = mid - 1;\n}", SNIP_CPP},
+        {L"grid", L"2D grid (rows x cols)", L"std::vector<std::vector<int>> grid(|rows, std::vector<int>(cols, 0));", SNIP_CPP},
+        {L"menu", L"Console choice menu loop", L"int choice = 0;\ndo {\n    std::cout << \"1. |Option A\\n0. Exit\\n> \";\n    std::cin >> choice;\n    switch (choice) {\n        case 1: break;\n    }\n} while (choice != 0);", SNIP_CPP},
+        {L"vec3f", L"Lightweight 3D math Vec3 struct", L"struct Vec3 {\n    float x = 0, y = 0, z = 0;\n    Vec3 operator+(const Vec3& o) const { return {x + o.x, y + o.y, z + o.z}; }\n    Vec3 operator-(const Vec3& o) const { return {x - o.x, y - o.y, z - o.z}; }\n    Vec3 operator*(float s) const { return {x * s, y * s, z * s}; }\n    float dot(const Vec3& o) const { return x * o.x + y * o.y + z * o.z; }\n};|", SNIP_CPP},
+        {L"window", L"Beginner OpenGL window (GLFW + GLAD)", L"#include <glad/glad.h>\n#include <GLFW/glfw3.h>\n#include <iostream>\n\nint main() {\n    if (!glfwInit()) return -1;\n    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);\n    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);\n    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);\n    GLFWwindow* w = glfwCreateWindow(1280, 720, \"|My Window\", nullptr, nullptr);\n    if (!w) { glfwTerminate(); return -1; }\n    glfwMakeContextCurrent(w);\n    glfwSwapInterval(1);\n    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) return -1;\n    while (!glfwWindowShouldClose(w)) {\n        if (glfwGetKey(w, GLFW_KEY_ESCAPE) == GLFW_PRESS) glfwSetWindowShouldClose(w, GLFW_TRUE);\n        glClearColor(0.09f, 0.10f, 0.14f, 1.0f);\n        glClear(GL_COLOR_BUFFER_BIT);\n        glfwSwapBuffers(w);\n        glfwPollEvents();\n    }\n    glfwDestroyWindow(w);\n    glfwTerminate();\n    return 0;\n}", SNIP_CPP},
+        {L"triangle", L"Complete OpenGL 3.3 RGB triangle", L"#include <glad/glad.h>\n#include <GLFW/glfw3.h>\n#include <iostream>\n\nstatic const char* kVert = R\"(\n#version 330 core\nlayout (location = 0) in vec3 aPos;\nlayout (location = 1) in vec3 aColor;\nout vec3 vColor;\nvoid main() {\n    vColor = aColor;\n    gl_Position = vec4(aPos, 1.0);\n}\n)\";\nstatic const char* kFrag = R\"(\n#version 330 core\nin vec3 vColor;\nout vec4 FragColor;\nvoid main() {\n    FragColor = vec4(vColor, 1.0);\n}\n)\";\n\nstatic GLuint compile(GLenum type, const char* src) {\n    GLuint s = glCreateShader(type);\n    glShaderSource(s, 1, &src, nullptr);\n    glCompileShader(s);\n    return s;\n}\nint main() {\n    if (!glfwInit()) return -1;\n    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);\n    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);\n    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);\n    GLFWwindow* w = glfwCreateWindow(1024, 640, \"|Triangle\", nullptr, nullptr);\n    if (!w) { glfwTerminate(); return -1; }\n    glfwMakeContextCurrent(w);\n    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) return -1;\n    GLuint vs = compile(GL_VERTEX_SHADER, kVert), fs = compile(GL_FRAGMENT_SHADER, kFrag);\n    GLuint prog = glCreateProgram();\n    glAttachShader(prog, vs); glAttachShader(prog, fs); glLinkProgram(prog);\n    glDeleteShader(vs); glDeleteShader(fs);\n    float verts[] = {\n        -0.6f, -0.5f, 0.0f,  1.0f, 0.2f, 0.3f,\n         0.6f, -0.5f, 0.0f,  0.2f, 0.9f, 0.4f,\n         0.0f,  0.6f, 0.0f,  0.2f, 0.5f, 1.0f\n    };\n    GLuint vao = 0, vbo = 0;\n    glGenVertexArrays(1, &vao); glGenBuffers(1, &vbo);\n    glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);\n    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);\n    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);\n    glEnableVertexAttribArray(0);\n    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));\n    glEnableVertexAttribArray(1);\n    while (!glfwWindowShouldClose(w)) {\n        if (glfwGetKey(w, GLFW_KEY_ESCAPE) == GLFW_PRESS) glfwSetWindowShouldClose(w, GLFW_TRUE);\n        glClearColor(0.08f, 0.09f, 0.12f, 1.0f);\n        glClear(GL_COLOR_BUFFER_BIT);\n        glUseProgram(prog); glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES, 0, 3);\n        glfwSwapBuffers(w); glfwPollEvents();\n    }\n    glDeleteVertexArrays(1, &vao); glDeleteBuffers(1, &vbo); glDeleteProgram(prog);\n    glfwDestroyWindow(w); glfwTerminate();\n    return 0;\n}", SNIP_CPP},
+        {L"shaderfile", L"Load GLSL shader file to string", L"std::string loadText(const char* path) {\n    std::ifstream f(path);\n    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());\n}|", SNIP_CPP},
+        {L"fps", L"Delta time & FPS counter", L"double lastT = glfwGetTime(), fpsT = lastT; int frames = 0;\n// inside loop:\ndouble now = glfwGetTime(), dt = now - lastT; lastT = now; frames++;\nif (now - fpsT >= 1.0) { std::cout << frames << \" FPS\\n\"; frames = 0; fpsT = now; }|", SNIP_CPP},
+        // Plain-English GLSL Snippets
+        {L"circle", L"Smooth SDF circle", L"float d = length(vUV - 0.5) - |0.25;\nfloat alpha = smoothstep(0.01, -0.01, d);", SNIP_GLSL},
+        {L"box", L"2D SDF rounded box", L"vec2 q = abs(vUV - 0.5) - vec2(|0.3, 0.2);\nfloat d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.04;", SNIP_GLSL},
+        {L"gradient", L"Smooth 2-color gradient", L"vec3 col = mix(vec3(0.1, 0.2, 0.6), vec3(1.0, 0.4, 0.5), |vUV.y);", SNIP_GLSL},
+        {L"uv", L"Normalized screen UV", L"vec2 uv = gl_FragCoord.xy / |uResolution;", SNIP_GLSL},
+        {L"time", L"uniform float uTime", L"uniform float uTime;|", SNIP_GLSL},
+        {L"res", L"uniform vec2 uResolution", L"uniform vec2 uResolution;|", SNIP_GLSL},
+        {L"wave", L"Animated sine wave", L"float w = 0.5 + 0.5 * sin(|uTime * 2.0 + vUV.x * 6.28318);", SNIP_GLSL},
+        {L"color", L"RGB vec3 color", L"vec3 |col = vec3(1.0, 0.5, 0.2);", SNIP_GLSL},
+        // Plain-English CMake Snippets
+        {L"app", L"Simple C++20 CMakeLists.txt", L"cmake_minimum_required(VERSION 3.20)\nproject(|my_app LANGUAGES CXX)\n\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nset(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n\nfile(GLOB_RECURSE SRC CONFIGURE_DEPENDS src/*.cpp)\nadd_executable(${PROJECT_NAME} ${SRC})\ntarget_include_directories(${PROJECT_NAME} PRIVATE include src)", SNIP_CMAKE},
+        {L"game", L"OpenGL game CMakeLists.txt + shaders", L"cmake_minimum_required(VERSION 3.20)\nproject(|my_game LANGUAGES C CXX)\n\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nset(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n\nset(GLFW_BUILD_DOCS OFF CACHE BOOL \"\" FORCE)\nset(GLFW_BUILD_TESTS OFF CACHE BOOL \"\" FORCE)\nset(GLFW_BUILD_EXAMPLES OFF CACHE BOOL \"\" FORCE)\nadd_subdirectory(third_party/glfw)\n\nfile(GLOB_RECURSE SRC CONFIGURE_DEPENDS src/*.cpp src/*.c)\nadd_executable(${PROJECT_NAME} ${SRC} third_party/glad/src/glad.c)\ntarget_include_directories(${PROJECT_NAME} PRIVATE include src third_party/glad/include)\ntarget_link_libraries(${PROJECT_NAME} PRIVATE glfw opengl32 gdi32 user32 shell32)", SNIP_CMAKE},
+        {L"headers", L"Add include/ header folder", L"target_include_directories(${PROJECT_NAME} PRIVATE |include)", SNIP_CMAKE},
+        {L"sources", L"Auto-find src/*.cpp files", L"file(GLOB_RECURSE SRC CONFIGURE_DEPENDS |src/*.cpp)", SNIP_CMAKE},
+        {L"assets", L"Copy assets/ next to executable", L"add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD\n    COMMAND ${CMAKE_COMMAND} -E copy_directory\n        \"${CMAKE_CURRENT_SOURCE_DIR}/|assets\"\n        \"$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets\")", SNIP_CMAKE},
+        {L"shaders", L"Copy shaders/ next to executable", L"add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD\n    COMMAND ${CMAKE_COMMAND} -E copy_directory\n        \"${CMAKE_CURRENT_SOURCE_DIR}/|shaders\"\n        \"$<TARGET_FILE_DIR:${PROJECT_NAME}>/shaders\")", SNIP_CMAKE},
+        {L"warnings", L"Enable compiler warnings", L"target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra|)", SNIP_CMAKE},
+        {L"release", L"Default to Release build", L"if(NOT CMAKE_BUILD_TYPE)\n    set(CMAKE_BUILD_TYPE Release CACHE STRING \"Build type\" FORCE)\nendif()|", SNIP_CMAKE}
     };
     return v;
 }
@@ -657,7 +764,8 @@ static std::vector<std::pair<RECT, int>> gSetDropHits;  // group index or keymap
 static std::vector<std::pair<RECT, int>> gThemeSubHits; // actual theme index
 static inline const KeymapDef &KM() { return KEYMAPS[std::clamp(gSet.keymap, 0, kNumKeymaps - 1)]; }
 struct SlideBox { float x = 0, y = 0, w = 0, h = 0, r = 0, a = 0; bool init = false; };
-static SlideBox gTopLSlide, gTopRSlide, gExpSlide;
+static SlideBox gTopLSlide, gExpSlide;
+static float gTopRAlpha[5]{}; // stationary hover fade for min, max, close, settings, run
 static bool gMouseTrack = false;
 // Instant built-in Open / Save / Open Folder modal (all in-app)
 struct PickEntry { std::wstring name, path; bool dir = false; };
@@ -796,12 +904,13 @@ static inline bool operator<(ConsolePos a, ConsolePos b) { return a.row < b.row 
 struct ConsoleSel { bool active = false, dragging = false; ConsolePos anc{}, cur{}; };
 struct ConsoleRowMap { int srcIdx = -1, col0 = 0, len = 0; };
 static std::vector<ConsoleRowMap> gSecRowMap;
-static int gSecBodyTop = 0, gSecBodyBot = 0, gSecBodyLeft = 0, gSecBodyRight = 0, gSecLineH = 20, gSecScrollDrawn = 0;
+static int gSecBodyTop = 0, gSecBodyBot = 0, gSecBodyLeft = 0, gSecBodyRight = 0, gSecLineH = 20, gSecScrollDrawn = 0, gSecOffY = 0;
 static double gSecAdv = 8.0;
 static int gSecDownX = 0, gSecDownY = 0;
 static std::wstring gSecInpCopy;
 static int gSecPromptLen = 0, gSecInpSrcIdx = -1;
-static int gSecWheelAcc = 0, gExpWheelAcc = 0;
+static int gExpWheelAcc = 0;
+static uint64_t gSecVer = 1;
 static RECT gSetPanelRc{};
 static std::vector<std::pair<RECT, int>> gSetHits; // rect -> action id
 
@@ -845,7 +954,7 @@ static int gBackW = 0, gBackH = 0;
 // Secondary panel (OUTPUT + multi-tab live TERMINAL, zero child HWNDs)
 static constexpr int kMaxTermTabs = 5;
 static bool gSecOpen = false;
-static int gSecTab = 0;        // 0=OUTPUT, 1=TERMINAL
+static int gSecTab = 1;        // 0=OUTPUT, 1=TERMINAL (visual order: TERMINAL first, OUTPUT second)
 static int gSecFocus = 0;      // 0=editor, 1=output, 2=terminal
 static RECT gSecRect{}, gSecHeadRect{}, gSecTabRc[2]{}, gSecCloseRc{}, gSecShellRc{}, gTermRailRc{};
 static RECT gTermTabRc[kMaxTermTabs]{}, gTermTabCloseRc[kMaxTermTabs]{}, gTermAddRc{};
@@ -872,7 +981,7 @@ static double gLastAutoReloadSec = 0.0;
 static int gSecDockStartX = 0, gSecDockStartY = 0, gSecDockPreview = 0;
 static std::vector<std::wstring> gOutLines;
 static std::wstring gOutInput, gOutPending;
-static int gOutScroll = 0;
+static double gOutScroll = 0.0;
 static double gOutScrollAnim = 0.0;
 static bool gOutAutoScroll = true, gOutFollowBottom = true;
 static ConsoleSel gOutSel;
@@ -887,11 +996,11 @@ struct ShellOpt { std::wstring id, label, cmd, extraEnv; };
 static std::vector<ShellOpt> gTermShells;
 struct TermTab
 {
-    std::wstring shellId, shellLabel = L"Shell", input, pending;
+    std::wstring shellId, shellLabel = L"Shell", input, pending, escBuf;
     std::vector<std::wstring> lines, hist;
-    int histIdx = -1, scroll = 0, escState = 0;
-    double scrollAnim = 0.0;
-    bool autoScroll = true, followBottom = true, started = false;
+    int histIdx = -1, escState = 0;
+    double scroll = 0.0, scrollAnim = 0.0;
+    bool autoScroll = true, followBottom = true, started = false, trimLeadingBlank = true;
     HANDLE proc = NULL, stdinW = NULL, job = NULL;
     uint64_t gen = 0;
     ConsoleSel sel;
@@ -1029,42 +1138,89 @@ static void appendPipeUtf8(bool isTerm, const std::string &chunk, uint64_t termG
     if (isTerm)
     {
         if (TermTab *tb = (termGen ? findTermByGenLocked(termGen) : (gTermTabs.empty() ? NULL : gTermTabs[gTermIdx].get())))
-        { tb->pending += w; queued = true; }
+        {
+            if (tb->pending.size() < 2u * 1024u * 1024u) { tb->pending += w; queued = true; }
+        }
     }
     else
-    { gOutPending += w; queued = true; }
+    {
+        if (gOutPending.size() < 2u * 1024u * 1024u) { gOutPending += w; queued = true; }
+    }
     LeaveCriticalSection(&gPipeCS);
     if (!queued) return;
     // Coalesce wakeups so high-volume CMake/template logs never flood the UI message queue.
     volatile LONG &flag = isTerm ? gTermMsgPending : gOutMsgPending;
     if (!gClosing && hMain && InterlockedCompareExchange(&flag, 1, 0) == 0)
-        PostMessageW(hMain, isTerm ? WM_APP_TERM : WM_APP_OUT, 0, 0);
+    {
+        if (!PostMessageW(hMain, isTerm ? WM_APP_TERM : WM_APP_OUT, 0, 0))
+            InterlockedExchange(&flag, 0);
+    }
 }
 static void appendChunkToConsole(std::vector<std::wstring> &lines, ConsoleSel &sel, bool &autoScroll, bool followBottom,
-                                 const std::wstring &chunk, bool stripAnsi, int &escState)
+                                 const std::wstring &chunk, bool stripAnsi, int &escState,
+                                 std::wstring *escBuf = NULL, bool *trimLeadingBlank = NULL,
+                                 double *scroll = NULL, double *scrollAnim = NULL)
 {
     if (chunk.empty()) return;
     if (lines.empty()) lines.push_back(L"");
+    std::wstring localCsi;
+    std::wstring &csi = escBuf ? *escBuf : localCsi;
+    auto clearConsole = [&]() {
+        lines.assign(1, L"");
+        sel = {};
+        autoScroll = true;
+        if (scroll) *scroll = 0.0;
+        if (scrollAnim) *scrollAnim = 0.0;
+        if (trimLeadingBlank) *trimLeadingBlank = true;
+    };
     for (wchar_t c : chunk)
     {
         if (stripAnsi)
         {
-            if (escState == 1) { escState = (c == L'[') ? 2 : ((c == L']') ? 3 : ((c == L'(' || c == L')' || c == L'#') ? 5 : 0)); continue; }
-            if (escState == 2) { if ((c >= 0x40 && c <= 0x7E) || c == L'\n') escState = 0; continue; }
+            if (escState == 1) { csi.clear(); escState = (c == L'[') ? 2 : ((c == L']') ? 3 : ((c == L'(' || c == L')' || c == L'#') ? 5 : 0)); continue; }
+            if (escState == 2)
+            {
+                if (c == L'\x1B') { csi.clear(); escState = 1; continue; }
+                if (csi.size() < 16) csi.push_back(c);
+                if ((c >= 0x40 && c <= 0x7E) || c == L'\n')
+                {
+                    if (c == L'J' && (csi == L"2J" || csi == L"3J")) clearConsole();
+                    csi.clear(); escState = 0;
+                }
+                continue;
+            }
             if (escState == 3) { if (c == L'\x07' || c == L'\n') escState = 0; else if (c == L'\x1B') escState = 4; continue; }
             if (escState == 4) { escState = (c == L'\\') ? 0 : 3; continue; }
             if (escState == 5) { escState = 0; continue; }
             if (c == L'\x1B') { escState = 1; continue; }
         }
-        if (c == L'\r') continue;
-        if (c == L'\n') lines.push_back(L"");
+        if (c == L'\r' || c == L'\x07') continue;
+        if (c == L'\x0C') { clearConsole(); continue; } // form-feed (cmd cls)
+        if (c == L'\n')
+        {
+            if (trimLeadingBlank && *trimLeadingBlank && lines.size() == 1 && lines[0].empty()) continue;
+            lines.push_back(L"");
+        }
         else if (c == L'\b') { if (!lines.back().empty()) popCodePoint(lines.back()); }
-        else lines.back().push_back(c);
+        else if (c >= 32 || c == L'\t')
+        {
+            if (trimLeadingBlank && *trimLeadingBlank)
+            {
+                if (c == L' ' || c == L'\t') { if (lines.size() == 1 && lines[0].empty()) continue; }
+                else *trimLeadingBlank = false;
+            }
+            lines.back().push_back(c);
+        }
     }
-    if (lines.size() > 4000)
+    if (lines.size() > 4500)
     {
         int drop = (int)lines.size() - 4000;
         lines.erase(lines.begin(), lines.begin() + drop);
+        if (!followBottom)
+        {
+            if (scroll) *scroll = std::max(0.0, *scroll - drop);
+            if (scrollAnim) *scrollAnim = std::max(0.0, *scrollAnim - drop);
+        }
         if (sel.active || sel.dragging)
         {
             sel.anc.row -= drop; sel.cur.row -= drop;
@@ -1074,6 +1230,7 @@ static void appendChunkToConsole(std::vector<std::wstring> &lines, ConsoleSel &s
         }
     }
     if (followBottom) autoScroll = true;
+    gSecVer++;
 }
 static void flushPendingToLines(bool isTerm)
 {
@@ -1086,7 +1243,7 @@ static void flushPendingToLines(bool isTerm)
         chunk.swap(gOutPending);
         LeaveCriticalSection(&gPipeCS);
         int dummyEsc = 0;
-        appendChunkToConsole(gOutLines, gOutSel, gOutAutoScroll, gOutFollowBottom, chunk, false, dummyEsc);
+        appendChunkToConsole(gOutLines, gOutSel, gOutAutoScroll, gOutFollowBottom, chunk, false, dummyEsc, NULL, NULL, &gOutScroll, &gOutScrollAnim);
         return;
     }
     std::vector<std::pair<uint64_t, std::wstring>> batches;
@@ -1099,7 +1256,7 @@ static void flushPendingToLines(bool isTerm)
     {
         for (auto &tp : gTermTabs)
             if (tp && tp->gen == b.first)
-            { appendChunkToConsole(tp->lines, tp->sel, tp->autoScroll, tp->followBottom, b.second, true, tp->escState); break; }
+            { appendChunkToConsole(tp->lines, tp->sel, tp->autoScroll, tp->followBottom, b.second, true, tp->escState, &tp->escBuf, &tp->trimLeadingBlank, &tp->scroll, &tp->scrollAnim); break; }
     }
 }
 static void writePipeRaw(HANDLE hPipe, const std::string &u)
@@ -1230,15 +1387,25 @@ static DWORD WINAPI termReaderProc(LPVOID param)
     std::unique_ptr<TermReadCtx> ctx((TermReadCtx *)param);
     char buf[4096]; DWORD got = 0;
     std::string carry;
+    bool alive = true;
     while (ReadFile(ctx->hR, buf, sizeof(buf), &got, NULL) && got > 0)
     {
-        bool alive = false;
+        alive = false;
         if (gPipeCSInit) { EnterCriticalSection(&gPipeCS); alive = (findTermByGenLocked(ctx->gen) != NULL); LeaveCriticalSection(&gPipeCS); }
         if (!alive) break;
         std::string ready = decodeUtf8Carry(carry, buf, got);
         if (!ready.empty()) appendPipeUtf8(true, ready, ctx->gen);
     }
-    if (!carry.empty()) appendPipeUtf8(true, carry, ctx->gen);
+    if (alive && !carry.empty()) appendPipeUtf8(true, carry, ctx->gen);
+    bool stillCur = false;
+    if (gPipeCSInit)
+    {
+        EnterCriticalSection(&gPipeCS);
+        if (TermTab *tb = findTermByGenLocked(ctx->gen))
+        { tb->started = false; stillCur = true; }
+        LeaveCriticalSection(&gPipeCS);
+    }
+    if (stillCur) appendPipeUtf8(true, "\n[shell exited \xE2\x80\x94 press Enter to restart]\n", ctx->gen);
     CloseHandle(ctx->hR);
     return 0;
 }
@@ -1253,9 +1420,11 @@ static void stopTerminal(TermTab &tb)
     ti = tb.stdinW; tb.stdinW = NULL;
     tj = tb.job; tb.job = NULL;
     tb.started = false;
-    tb.pending.clear();
+    if (tb.pending.capacity() > 65536) std::wstring().swap(tb.pending);
+    else tb.pending.clear();
     if (gPipeCSInit) LeaveCriticalSection(&gPipeCS);
     tb.escState = 0;
+    tb.escBuf.clear();
     if (ti) CloseHandle(ti);
     if (tj) { TerminateJobObject(tj, 0); CloseHandle(tj); }
     if (tp) { TerminateProcess(tp, 0); CloseHandle(tp); }
@@ -1393,39 +1562,47 @@ static std::wstring parseCmakeTarget(const std::wstring &cmakeRoot)
     if (!in) return L"";
     std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     auto grabArg = [&](const char *kw) -> std::wstring {
-        size_t pos = 0;
+        size_t pos = 0, kwl = strlen(kw);
         while ((pos = txt.find(kw, pos)) != std::string::npos)
         {
-            // Skip commented lines
+            if (pos > 0 && (isalnum((unsigned char)txt[pos - 1]) || txt[pos - 1] == '_')) { pos += kwl; continue; }
             size_t ls = txt.rfind('\n', pos);
             ls = (ls == std::string::npos) ? 0 : ls + 1;
-            if (txt.find('#', ls) < pos) { pos += strlen(kw); continue; }
-            size_t p = pos + strlen(kw);
+            bool inQ = false, commented = false;
+            for (size_t q = ls; q < pos; q++)
+            {
+                if (txt[q] == '"' && (q == ls || txt[q - 1] != '\\')) inQ = !inQ;
+                else if (txt[q] == '#' && !inQ) { commented = true; break; }
+            }
+            if (commented) { pos += kwl; continue; }
+            size_t p = pos + kwl;
             while (p < txt.size() && (txt[p] == ' ' || txt[p] == '\t' || txt[p] == '\r' || txt[p] == '\n')) p++;
             if (p < txt.size() && txt[p] == '(')
             {
                 p++;
                 while (p < txt.size() && (txt[p] == ' ' || txt[p] == '\t' || txt[p] == '\r' || txt[p] == '\n')) p++;
+                if (p < txt.size() && txt[p] == '"') p++;
                 size_t e = p;
                 while (e < txt.size() && (isalnum((unsigned char)txt[e]) || txt[e] == '_' || txt[e] == '-' || txt[e] == '.')) e++;
                 if (e > p)
                     return fromUtf8(txt.substr(p, e - p));
             }
-            pos += strlen(kw);
+            pos += kwl;
         }
         return L"";
     };
     std::wstring t = grabArg("add_executable");
+    if (!t.empty() && t[0] == L'$') t.clear();
     return !t.empty() ? t : grabArg("project");
 }
 static std::wstring findNewestExe(const std::wstring &root, const std::wstring &preferStem)
 {
-    std::wstring bestPath, matchPath;
-    ULONGLONG bestTime = 0, matchTime = 0;
-    std::vector<std::wstring> stack = {root};
+    std::wstring bestRootPath, bestAnyPath, matchPath;
+    ULONGLONG bestRootTime = 0, bestAnyTime = 0, matchTime = 0;
+    std::vector<std::pair<std::wstring, int>> stack = {{root, 0}};
     while (!stack.empty())
     {
-        std::wstring dir = std::move(stack.back());
+        auto [dir, depth] = std::move(stack.back());
         stack.pop_back();
         WIN32_FIND_DATAW fd{};
         HANDLE hf = FindFirstFileW(joinPath(dir, L"*").c_str(), &fd);
@@ -1437,9 +1614,10 @@ static std::wstring findNewestExe(const std::wstring &root, const std::wstring &
             std::wstring full = joinPath(dir, nm);
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
             {
-                if (_wcsicmp(nm.c_str(), L"CMakeFiles") != 0 && _wcsicmp(nm.c_str(), L".git") != 0 &&
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                    _wcsicmp(nm.c_str(), L"CMakeFiles") != 0 && _wcsicmp(nm.c_str(), L".git") != 0 &&
                     _wcsicmp(nm.c_str(), L"_deps") != 0 && _wcsicmp(nm.c_str(), L"Testing") != 0)
-                    stack.push_back(full);
+                    stack.push_back({full, depth + 1});
             }
             else
             {
@@ -1448,15 +1626,497 @@ static std::wstring findNewestExe(const std::wstring &root, const std::wstring &
                 {
                     ULONGLONG ft = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
                     std::wstring stem = lo.substr(0, lo.size() - 4);
+                    std::wstring relDir = toLowerW(dir.size() > root.size() ? dir.substr(root.size()) : L"");
+                    bool isSubSample = (relDir.find(L"\\examples") != std::wstring::npos || relDir.find(L"\\tests") != std::wstring::npos);
                     if (!preferStem.empty() && _wcsicmp(stem.c_str(), preferStem.c_str()) == 0 && ft >= matchTime)
                     { matchTime = ft; matchPath = full; }
-                    if (ft >= bestTime) { bestTime = ft; bestPath = full; }
+                    if (!isSubSample && depth <= 1 && ft >= bestRootTime)
+                    { bestRootTime = ft; bestRootPath = full; }
+                    if (!isSubSample && ft >= bestAnyTime)
+                    { bestAnyTime = ft; bestAnyPath = full; }
                 }
             }
         } while (FindNextFileW(hf, &fd));
         FindClose(hf);
     }
-    return !matchPath.empty() ? matchPath : bestPath;
+    if (!matchPath.empty()) return matchPath;
+    if (!bestRootPath.empty()) return bestRootPath;
+    return bestAnyPath;
+}
+static bool cacheHomeMatches(const std::wstring &cacheFile, const std::wstring &cmakeRoot)
+{
+    std::ifstream in(cacheFile.c_str(), std::ios::binary);
+    if (!in) return false;
+    std::string line;
+    auto normSlash = [](std::wstring s) {
+        for (auto &c : s) if (c == L'/') c = L'\\';
+        while (s.size() > 3 && s.back() == L'\\') s.pop_back();
+        return toLowerW(s);
+    };
+    std::wstring want = normSlash(cmakeRoot);
+    while (std::getline(in, line))
+    {
+        if (line.rfind("CMAKE_HOME_DIRECTORY:INTERNAL=", 0) == 0)
+        {
+            std::wstring got = fromUtf8(line.substr(30));
+            while (!got.empty() && (got.back() == L'\r' || got.back() == L'\n')) got.pop_back();
+            return normSlash(got) == want;
+        }
+    }
+    return false;
+}
+static void deleteDirTreeFast(const std::wstring &dir)
+{
+    std::vector<std::wstring> dirs = {dir}, order;
+    while (!dirs.empty())
+    {
+        std::wstring d = std::move(dirs.back()); dirs.pop_back();
+        order.push_back(d);
+        WIN32_FIND_DATAW fd{};
+        HANDLE hf = FindFirstFileW(joinPath(d, L"*").c_str(), &fd);
+        if (hf == INVALID_HANDLE_VALUE) continue;
+        do
+        {
+            std::wstring nm = fd.cFileName;
+            if (nm == L"." || nm == L"..") continue;
+            std::wstring full = joinPath(d, nm);
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                dirs.push_back(full);
+            else { SetFileAttributesW(full.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(full.c_str()); }
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+    }
+    for (auto it = order.rbegin(); it != order.rend(); ++it) RemoveDirectoryW(it->c_str());
+}
+static bool dirExistsW(const std::wstring &p)
+{
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+static std::wstring fileExtLower(const std::wstring &p);
+static std::wstring resolveCompilerPath(const std::wstring &configured);
+static bool writeUtf8Atomic(const std::wstring &path, const std::string &u);
+static std::wstring findSubdirWithFile(const std::wstring &baseDir, const std::wstring &relFile, int maxDepth = 4)
+{
+    if (baseDir.empty() || !dirExistsW(baseDir)) return L"";
+    std::deque<std::pair<std::wstring, int>> q;
+    q.push_back({baseDir, 0});
+    while (!q.empty())
+    {
+        auto [d, dep] = std::move(q.front()); q.pop_front();
+        if (fileExists(joinPath(d, relFile))) return d;
+        if (dep >= maxDepth) continue;
+        WIN32_FIND_DATAW fd{};
+        HANDLE hf = FindFirstFileW(joinPath(d, L"*").c_str(), &fd);
+        if (hf == INVALID_HANDLE_VALUE) continue;
+        do
+        {
+            std::wstring nm = fd.cFileName;
+            if (nm == L"." || nm == L"..") continue;
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            {
+                if (_wcsicmp(nm.c_str(), L".git") == 0 || _wcsicmp(nm.c_str(), L"build") == 0 ||
+                    _wcsicmp(nm.c_str(), L"docs") == 0 || _wcsicmp(nm.c_str(), L"examples") == 0 || _wcsicmp(nm.c_str(), L"tests") == 0)
+                    continue;
+                q.push_back({joinPath(d, nm), dep + 1});
+            }
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+    }
+    return L"";
+}
+static std::wstring fwdSlash(std::wstring p)
+{
+    for (auto &c : p) if (c == L'\\') c = L'/';
+    return p;
+}
+static std::wstring relPathFrom(const std::wstring &root, const std::wstring &full)
+{
+    if (!root.empty() && full.size() > root.size() && _wcsnicmp(full.c_str(), root.c_str(), root.size()) == 0)
+    {
+        bool sepOk = (root.back() == L'\\' || root.back() == L'/' || full[root.size()] == L'\\' || full[root.size()] == L'/');
+        if (sepOk)
+        {
+            size_t s = root.size();
+            while (s < full.size() && (full[s] == L'\\' || full[s] == L'/')) s++;
+            return fwdSlash(full.substr(s));
+        }
+    }
+    return fwdSlash(full);
+}
+struct DepFlags
+{
+    bool gl = false, glu = false, glew = false, glfw = false, glad1 = false, glad2 = false;
+    bool glm = false, stb = false, imgui = false, sdl2 = false, threads = false, winsock = false;
+};
+static void scanIncludeDeps(const std::string &src, DepFlags &d)
+{
+    auto lowEq = [](std::string_view s, const char *lit) {
+        size_t n = strlen(lit);
+        if (s.size() != n) return false;
+        for (size_t i = 0; i < n; i++) if ((char)tolower((unsigned char)s[i]) != lit[i]) return false;
+        return true;
+    };
+    auto lowStarts = [](std::string_view s, const char *lit) {
+        size_t n = strlen(lit);
+        if (s.size() < n) return false;
+        for (size_t i = 0; i < n; i++) if ((char)tolower((unsigned char)s[i]) != lit[i]) return false;
+        return true;
+    };
+    bool inBlk = false;
+    size_t i = 0, n = src.size();
+    while (i < n)
+    {
+        size_t ls = i, le = src.find('\n', i);
+        if (le == std::string::npos) le = n;
+        i = (le < n) ? le + 1 : n;
+        std::string clean;
+        for (size_t p = ls; p < le; p++)
+        {
+            if (inBlk) { if (p + 1 < le && src[p] == '*' && src[p + 1] == '/') { inBlk = false; p++; } continue; }
+            if (p + 1 < le && src[p] == '/' && src[p + 1] == '/') break;
+            if (p + 1 < le && src[p] == '/' && src[p + 1] == '*') { inBlk = true; p++; continue; }
+            clean.push_back(src[p]);
+        }
+        size_t p = clean.find_first_not_of(" \t\r");
+        if (p == std::string::npos || clean[p] != '#') continue;
+        p = clean.find_first_not_of(" \t", p + 1);
+        if (p == std::string::npos || !lowStarts(std::string_view(clean).substr(p), "include")) continue;
+        p += 7;
+        if (p >= clean.size() || (clean[p] != ' ' && clean[p] != '\t' && clean[p] != '<' && clean[p] != '"')) continue;
+        while (p < clean.size() && (clean[p] == ' ' || clean[p] == '\t')) p++;
+        if (p >= clean.size() || (clean[p] != '<' && clean[p] != '"')) continue;
+        char closeCh = (clean[p] == '<') ? '>' : '"';
+        size_t e = clean.find(closeCh, p + 1);
+        if (e == std::string::npos) continue;
+        std::string_view hdr(clean.data() + p + 1, e - p - 1);
+        std::string norm;
+        norm.reserve(hdr.size());
+        for (char c : hdr) norm.push_back(c == '\\' ? '/' : c);
+        if (lowEq(norm, "gl/gl.h") || lowEq(norm, "gl/glext.h")) d.gl = true;
+        else if (lowEq(norm, "gl/glu.h")) { d.gl = true; d.glu = true; }
+        else if (lowEq(norm, "gl/glew.h")) { d.gl = true; d.glew = true; }
+        else if (lowEq(norm, "glfw/glfw3.h")) d.glfw = true;
+        else if (lowEq(norm, "glad/glad.h")) d.glad1 = true;
+        else if (lowEq(norm, "glad/gl.h")) d.glad2 = true;
+        else if (lowStarts(norm, "glm/")) d.glm = true;
+        else if (lowEq(norm, "stb_image.h") || (norm.size() > 12 && lowEq(std::string_view(norm).substr(norm.size() - 12), "/stb_image.h"))) d.stb = true;
+        else if (lowEq(norm, "imgui.h") || (norm.size() > 8 && lowEq(std::string_view(norm).substr(norm.size() - 8), "/imgui.h"))) d.imgui = true;
+        else if (lowEq(norm, "sdl2/sdl.h")) d.sdl2 = true;
+        else if (lowEq(norm, "thread") || lowEq(norm, "pthread.h")) d.threads = true;
+        else if (lowEq(norm, "winsock2.h")) d.winsock = true;
+    }
+}
+static bool isCatppManagedCmake(const std::wstring &cmakePath)
+{
+    std::ifstream in(cmakePath.c_str(), std::ios::binary);
+    if (!in) return false;
+    std::string head(256, '\0');
+    in.read(&head[0], (std::streamsize)head.size());
+    head.resize((size_t)in.gcount());
+    return head.find("# catpp-managed") != std::string::npos;
+}
+static bool syncAutoCMake(const std::wstring &root, bool forceCreate, std::wstring &outMsg)
+{
+    if (root.empty() || !dirExistsW(root)) { outMsg = L"Open a project folder first."; return false; }
+    std::wstring cmPath = joinPath(root, L"CMakeLists.txt");
+    bool exists = fileExists(cmPath);
+    if (exists && !isCatppManagedCmake(cmPath))
+    { outMsg = L"CMakeLists.txt is manually managed (no '# catpp-managed' header). Left untouched."; return false; }
+    if (!exists && !forceCreate) return false;
+
+    // Preserve user's chosen C++ standard if regenerating a managed file
+    std::string cxxStd = "20";
+    if (exists)
+    {
+        std::ifstream pin(cmPath.c_str(), std::ios::binary);
+        std::string line;
+        while (std::getline(pin, line))
+        {
+            size_t fn = line.find_first_not_of(" \t\r");
+            if (fn == std::string::npos || line[fn] == '#') continue;
+            size_t sp = line.find("CMAKE_CXX_STANDARD", fn);
+            if (sp == std::string::npos) continue;
+            size_t p = sp + 18;
+            if (p >= line.size() || (line[p] != ' ' && line[p] != '\t')) continue;
+            while (p < line.size() && (line[p] == ' ' || line[p] == '\t' || line[p] == '"')) p++;
+            size_t e = p;
+            while (e < line.size() && isdigit((unsigned char)line[e])) e++;
+            if (e > p) { cxxStd = line.substr(p, e - p); break; }
+        }
+    }
+
+    // Collect project source files + scan #include directives
+    std::vector<std::wstring> sources;
+    DepFlags deps{};
+    std::vector<std::pair<std::wstring, int>> stack = {{root, 0}};
+    while (!stack.empty() && sources.size() < 512)
+    {
+        auto [d, dep] = std::move(stack.back()); stack.pop_back();
+        WIN32_FIND_DATAW fd{};
+        HANDLE hf = FindFirstFileW(joinPath(d, L"*").c_str(), &fd);
+        if (hf == INVALID_HANDLE_VALUE) continue;
+        do
+        {
+            std::wstring nm = fd.cFileName;
+            if (nm == L"." || nm == L"..") continue;
+            std::wstring full = joinPath(d, nm);
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            {
+                std::wstring loNm = toLowerW(nm);
+                if (dep >= 6 || loNm == L"build" || loNm.rfind(L"build-", 0) == 0 || loNm.rfind(L"cmake-build-", 0) == 0 ||
+                    loNm == L"out" || loNm == L".git" || loNm == L"third_party" || loNm == L"deps" ||
+                    loNm == L"vendor" || loNm == L"examples" || loNm == L"tests")
+                    continue;
+                stack.push_back({full, dep + 1});
+            }
+            else
+            {
+                std::wstring e = fileExtLower(nm);
+                if (e == L"cpp" || e == L"cc" || e == L"cxx" || e == L"c")
+                {
+                    sources.push_back(full);
+                    std::ifstream fin(full.c_str(), std::ios::binary);
+                    std::string buf(65536, '\0');
+                    fin.read(&buf[0], (std::streamsize)buf.size());
+                    buf.resize((size_t)fin.gcount());
+                    scanIncludeDeps(buf, deps);
+                }
+                else if (e == L"h" || e == L"hpp" || e == L"hxx")
+                {
+                    std::ifstream fin(full.c_str(), std::ios::binary);
+                    std::string buf(32768, '\0');
+                    fin.read(&buf[0], (std::streamsize)buf.size());
+                    buf.resize((size_t)fin.gcount());
+                    scanIncludeDeps(buf, deps);
+                }
+            }
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+    }
+    std::sort(sources.begin(), sources.end());
+    bool needGl = deps.gl, needGlu = deps.glu, needGlew = deps.glew, needGlfw = deps.glfw;
+    bool needGlad1 = deps.glad1, needGlad2 = deps.glad2, needGlm = deps.glm, needStb = deps.stb;
+    bool needImGui = deps.imgui, needSdl2 = deps.sdl2, needThreads = deps.threads;
+
+    std::wstring tp = joinPath(root, L"third_party"), dpDir = joinPath(root, L"deps"), vnDir = joinPath(root, L"vendor");
+    auto findInLibDirs = [&](const wchar_t *rel, int depth) -> std::wstring {
+        const std::wstring *const bases[] = {&tp, &dpDir, &vnDir, &root};
+        for (const std::wstring *base : bases)
+        {
+            std::wstring f = findSubdirWithFile(*base, rel, (*base == root) ? std::max(depth, 5) : depth);
+            if (!f.empty()) return f;
+        }
+        return L"";
+    };
+    auto inSources = [&](const std::wstring &p) {
+        for (const auto &s : sources) if (_wcsicmp(s.c_str(), p.c_str()) == 0) return true;
+        return false;
+    };
+    std::wstring glfwDir = needGlfw ? findInLibDirs(L"include\\GLFW\\glfw3.h", 4) : L"";
+    bool glfwHasCmake = !glfwDir.empty() && fileExists(joinPath(glfwDir, L"CMakeLists.txt"));
+    std::wstring glad1Inc = needGlad1 ? findInLibDirs(L"glad\\glad.h", 5) : L"";
+    std::wstring glad2Inc = needGlad2 ? findInLibDirs(L"glad\\gl.h", 5) : L"";
+    std::wstring gladInc = !glad2Inc.empty() ? glad2Inc : glad1Inc;
+    std::wstring gladCFile;
+    if (needGlad2 || needGlad1)
+    {
+        const wchar_t *wantC = needGlad2 ? L"gl.c" : L"glad.c";
+        for (const std::wstring *base : {&tp, &dpDir, &vnDir})
+        {
+            std::wstring d = findSubdirWithFile(*base, wantC, 5);
+            if (!d.empty()) { std::wstring cand = joinPath(d, wantC); if (!inSources(cand)) { gladCFile = cand; break; } }
+        }
+        if (gladCFile.empty() && needGlad1 && !needGlad2)
+        {
+            std::wstring d = findSubdirWithFile(root, L"glad.c", 5);
+            if (!d.empty()) { std::wstring cand = joinPath(d, L"glad.c"); if (!inSources(cand)) gladCFile = cand; }
+        }
+    }
+    std::wstring glmInc = needGlm ? findInLibDirs(L"glm\\glm.hpp", 5) : L"";
+    std::wstring stbInc = needStb ? findInLibDirs(L"stb_image.h", 5) : L"";
+    std::wstring imguiDir = needImGui ? findInLibDirs(L"imgui.h", 4) : L"";
+
+    std::wstring projName = root;
+    size_t sl = projName.find_last_of(L"\\/");
+    if (sl != std::wstring::npos) projName = projName.substr(sl + 1);
+    std::string pName;
+    for (wchar_t c : projName) pName.push_back((iswalnum(c) || c == L'_' || c == L'-') ? (char)c : '_');
+    if (pName.empty() || (!isalpha((unsigned char)pName[0]) && pName[0] != '_')) pName = "app";
+
+    bool hasC = !gladCFile.empty();
+    for (const auto &s : sources) if (fileExtLower(s) == L"c") { hasC = true; break; }
+
+    std::string cm;
+    cm += "# catpp-managed (CatPP auto-updates sources, headers & libraries on Run/Sync)\n";
+    cm += "# Remove the first line above if you want to manage this file manually.\n";
+    cm += "cmake_minimum_required(VERSION 3.20)\n";
+    cm += "project(" + pName + (hasC ? " LANGUAGES C CXX)\n\n" : " LANGUAGES CXX)\n\n");
+    cm += "set(CMAKE_CXX_STANDARD " + cxxStd + ")\n";
+    cm += "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n";
+    cm += "set(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n\n";
+
+    std::string compDir = toUtf8(dirOfPath(resolveCompilerPath(gSet.compiler)));
+    bool sysGlfw = !compDir.empty() &&
+                   (fileExists(joinPath(dirOfPath(fromUtf8(compDir)), L"lib\\libglfw3.a")) ||
+                    fileExists(joinPath(dirOfPath(fromUtf8(compDir)), L"lib\\libglfw3dll.a")));
+    bool fetchGlfw = false;
+    if (needGlfw)
+    {
+        if (glfwHasCmake)
+        {
+            cm += "set(GLFW_BUILD_DOCS OFF CACHE BOOL \"\" FORCE)\n";
+            cm += "set(GLFW_BUILD_TESTS OFF CACHE BOOL \"\" FORCE)\n";
+            cm += "set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL \"\" FORCE)\n";
+            cm += "add_subdirectory(\"" + toUtf8(relPathFrom(root, glfwDir)) + "\")\n\n";
+        }
+        else if (!sysGlfw)
+        {
+            fetchGlfw = true;
+            cm += "include(FetchContent)\n";
+            cm += "FetchContent_Declare(\n    glfw\n    GIT_REPOSITORY https://github.com/glfw/glfw.git\n    GIT_TAG 3.4\n)\n";
+            cm += "set(GLFW_BUILD_DOCS OFF CACHE BOOL \"\" FORCE)\n";
+            cm += "set(GLFW_BUILD_TESTS OFF CACHE BOOL \"\" FORCE)\n";
+            cm += "set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL \"\" FORCE)\n";
+            cm += "FetchContent_MakeAvailable(glfw)\n\n";
+        }
+    }
+
+    cm += "add_executable(${PROJECT_NAME}\n";
+    if (sources.empty()) cm += "    src/main.cpp\n";
+    else for (const auto &s : sources) cm += "    \"" + toUtf8(relPathFrom(root, s)) + "\"\n";
+    if (!gladCFile.empty())
+        cm += "    \"" + toUtf8(relPathFrom(root, gladCFile)) + "\"\n";
+    if (!imguiDir.empty())
+    {
+        static const wchar_t *imCore[] = {L"imgui.cpp", L"imgui_draw.cpp", L"imgui_tables.cpp", L"imgui_widgets.cpp"};
+        for (const wchar_t *f : imCore)
+            if (fileExists(joinPath(imguiDir, f)) && !inSources(joinPath(imguiDir, f)))
+                cm += "    \"" + toUtf8(relPathFrom(root, joinPath(imguiDir, f))) + "\"\n";
+        if (needGlfw && fileExists(joinPath(imguiDir, L"backends\\imgui_impl_glfw.cpp")))
+            cm += "    \"" + toUtf8(relPathFrom(root, joinPath(imguiDir, L"backends\\imgui_impl_glfw.cpp"))) + "\"\n";
+        if ((needGl || needGlfw || needGlad1 || needGlad2 || needGlew) && fileExists(joinPath(imguiDir, L"backends\\imgui_impl_opengl3.cpp")))
+            cm += "    \"" + toUtf8(relPathFrom(root, joinPath(imguiDir, L"backends\\imgui_impl_opengl3.cpp"))) + "\"\n";
+    }
+    cm += ")\n\n";
+
+    std::vector<std::wstring> incs;
+    auto pushInc = [&](const std::wstring &p) {
+        if (p.empty()) return;
+        std::wstring rel = relPathFrom(root, p);
+        for (const auto &x : incs) if (_wcsicmp(x.c_str(), rel.c_str()) == 0) return;
+        incs.push_back(rel);
+    };
+    if (dirExistsW(joinPath(root, L"include"))) pushInc(joinPath(root, L"include"));
+    if (dirExistsW(joinPath(root, L"src"))) pushInc(joinPath(root, L"src"));
+    if (!glad1Inc.empty()) pushInc(glad1Inc);
+    if (!glad2Inc.empty()) pushInc(glad2Inc);
+    if (!glmInc.empty()) pushInc(glmInc);
+    if (!stbInc.empty()) pushInc(stbInc);
+    if (!imguiDir.empty()) { pushInc(imguiDir); if (dirExistsW(joinPath(imguiDir, L"backends"))) pushInc(joinPath(imguiDir, L"backends")); }
+    if (!incs.empty())
+    {
+        cm += "target_include_directories(${PROJECT_NAME} PRIVATE\n";
+        for (const auto &i : incs) cm += "    \"" + toUtf8(i) + "\"\n";
+        cm += ")\n\n";
+    }
+
+    std::vector<std::string> libs;
+    if (needGlfw) libs.push_back((glfwHasCmake || fetchGlfw) ? "glfw" : "glfw3");
+    if (needSdl2) libs.push_back("SDL2");
+    if (needGlew) libs.push_back("glew32");
+    if (needGlu) libs.push_back("glu32");
+    if (needGl || needGlfw || needGlad1 || needGlad2)
+    { libs.push_back("opengl32"); libs.push_back("gdi32"); libs.push_back("user32"); libs.push_back("shell32"); }
+    if (needThreads) libs.push_back("pthread");
+    if (!libs.empty())
+    {
+        cm += "target_link_libraries(${PROJECT_NAME} PRIVATE";
+        for (const auto &lb : libs) cm += " " + lb;
+        cm += ")\n\n";
+    }
+
+    for (const wchar_t *resDir : {L"shaders", L"assets"})
+    {
+        if (dirExistsW(joinPath(root, resDir)))
+        {
+            std::string rd = toUtf8(resDir);
+            cm += "add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD\n";
+            cm += "    COMMAND ${CMAKE_COMMAND} -E copy_directory\n";
+            cm += "        \"${CMAKE_CURRENT_SOURCE_DIR}/" + rd + "\"\n";
+            cm += "        \"$<TARGET_FILE_DIR:${PROJECT_NAME}>/" + rd + "\")\n";
+        }
+    }
+
+    if (!writeUtf8Atomic(cmPath, cm)) { outMsg = L"Could not write CMakeLists.txt."; return false; }
+    outMsg = L"CMakeLists.txt synced (" + std::to_wstring(std::max<size_t>(1, sources.size())) + L" source file(s), " +
+             std::to_wstring(incs.size()) + L" include dir(s), " + std::to_wstring(libs.size()) + L" lib(s)).";
+    return true;
+}
+static std::wstring buildAutoGlArgs(const std::wstring &srcPath, const std::wstring &cwd, const std::wstring &compDir, std::wstring &outSummary)
+{
+    std::ifstream in(srcPath.c_str(), std::ios::binary);
+    if (!in) return L"";
+    std::string head(32768, '\0');
+    in.read(&head[0], (std::streamsize)head.size());
+    head.resize((size_t)in.gcount());
+    DepFlags d{};
+    scanIncludeDeps(head, d);
+    bool needGl = d.gl, needGlu = d.glu, needGlew = d.glew, needGlfw = d.glfw;
+    bool needGlad1 = d.glad1, needGlad2 = d.glad2, needGlm = d.glm, needStb = d.stb;
+    bool needSdl2 = d.sdl2, needThreads = d.threads, needWinsock = d.winsock;
+    if (!needGl && !needGlfw && !needGlad1 && !needGlad2 && !needGlm && !needStb && !needSdl2 && !needThreads && !needWinsock) return L"";
+    std::wstring args, sum;
+    std::vector<std::wstring> roots;
+    if (!cwd.empty()) roots.push_back(cwd);
+    if (!gExpRoot.empty() && _wcsicmp(gExpRoot.c_str(), cwd.c_str()) != 0) roots.push_back(gExpRoot);
+    auto safeArgPath = [](std::wstring p) {
+        if (p.size() == 3 && p[1] == L':' && p[2] == L'\\') p[2] = L'/';
+        return p;
+    };
+    auto addIncDeep = [&](const wchar_t *relHeader) {
+        for (const auto &rt : roots)
+        {
+            std::wstring found = findSubdirWithFile(rt, relHeader, 5);
+            if (!found.empty()) { args += L" -I\"" + safeArgPath(found) + L"\""; return; }
+        }
+    };
+    if (needGlad1) addIncDeep(L"glad\\glad.h");
+    if (needGlad2) addIncDeep(L"glad\\gl.h");
+    if (needGlfw) addIncDeep(L"GLFW\\glfw3.h");
+    if (needGlm) addIncDeep(L"glm\\glm.hpp");
+    if (needStb) addIncDeep(L"stb_image.h");
+    if (needGlad1 || needGlad2)
+    {
+        const wchar_t *cName = needGlad2 ? L"gl.c" : L"glad.c";
+        bool foundC = false;
+        for (const auto &rt : roots)
+        {
+            if (foundC) break;
+            for (const wchar_t *sub : {L"third_party", L"deps", L"vendor"})
+            {
+                std::wstring found = findSubdirWithFile(joinPath(rt, sub), cName, 5);
+                if (!found.empty()) { args += L" \"" + safeArgPath(joinPath(found, cName)) + L"\""; sum += cName; sum += L" "; foundC = true; break; }
+            }
+            if (!foundC && needGlad1 && !needGlad2)
+            {
+                std::wstring found = findSubdirWithFile(rt, cName, 5);
+                if (!found.empty()) { args += L" \"" + safeArgPath(joinPath(found, cName)) + L"\""; sum += cName; sum += L" "; foundC = true; }
+            }
+        }
+    }
+    std::wstring libDir = joinPath(dirOfPath(compDir), L"lib");
+    if (needGlfw && (fileExists(joinPath(libDir, L"libglfw3.a")) || fileExists(joinPath(libDir, L"libglfw3dll.a"))))
+    { args += L" -lglfw3"; sum += L"-lglfw3 "; }
+    if (needSdl2) { args += L" -lSDL2"; sum += L"-lSDL2 "; }
+    if (needGlew) { args += L" -lglew32"; sum += L"-lglew32 "; }
+    if (needGlu) { args += L" -lglu32"; sum += L"-lglu32 "; }
+    if (needGl || needGlfw || needGlad1 || needGlad2)
+    { args += L" -lopengl32 -lgdi32 -luser32 -lshell32"; sum += L"-lopengl32 -lgdi32 -luser32 -lshell32 "; }
+    if (needThreads) { args += L" -lpthread"; sum += L"-lpthread "; }
+    if (needWinsock) { args += L" -lws2_32"; sum += L"-lws2_32 "; }
+    outSummary = sum;
+    return args;
 }
 static bool parseCompilerDiag(const std::wstring &line, std::wstring &outFile, int &outLine, int &outCol)
 {
@@ -1500,7 +2160,6 @@ struct RunJob { std::wstring srcPath, exePath, compiler, compFlags, cwd, cmakeEx
 static DWORD WINAPI runWorkerProc(LPVOID param)
 {
     RunJob *job = (RunJob *)param;
-    auto push = [](const std::string &s) { appendPipeUtf8(false, s); };
     auto utf8 = [](const std::wstring &w) { return toUtf8(w); };
     auto cleanup = [&]() {
         if (!job->isCmake) DeleteFileW(job->exePath.c_str());
@@ -1513,6 +2172,7 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         LeaveCriticalSection(&gPipeCS);
         return s;
     };
+    auto push = [&](const std::string &s) { if (!isStale()) appendPipeUtf8(false, s); };
     auto finish = [&](DWORD code) {
         bool stale = false;
         if (gPipeCSInit)
@@ -1557,10 +2217,11 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         std::string carry;
         while (ReadFile(ho, b, sizeof(b), &got, NULL) && got > 0)
         {
+            if (isStale()) break;
             std::string ready = decodeUtf8Carry(carry, b, got);
             if (!ready.empty()) push(ready);
         }
-        if (!carry.empty()) push(carry);
+        if (!isStale() && !carry.empty()) push(carry);
         CloseHandle(ho);
         WaitForSingleObject(hp, INFINITE);
         outExit = 1; GetExitCodeProcess(hp, &outExit);
@@ -1592,7 +2253,15 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
             envPath = envPath.empty() ? cmakeDir : (envPath + L";" + cmakeDir);
         std::wstring buildDir = joinPath(job->cmakeRoot, L"build");
         std::wstring ninja = findNinja(cmakeDir);
-        bool hasCache = fileExists(joinPath(buildDir, L"CMakeCache.txt"));
+        std::wstring cachePath = joinPath(buildDir, L"CMakeCache.txt");
+        bool hasCache = fileExists(cachePath);
+        if (hasCache && !cacheHomeMatches(cachePath, job->cmakeRoot))
+        {
+            push("[cmake: stale build cache detected — reconfiguring]\n");
+            DeleteFileW(cachePath.c_str());
+            deleteDirTreeFast(joinPath(buildDir, L"CMakeFiles"));
+            hasCache = false;
+        }
         std::wstring cmakeArgRoot = job->cmakeRoot;
         if (cmakeArgRoot.size() == 3 && cmakeArgRoot[1] == L':' && cmakeArgRoot[2] == L'\\') cmakeArgRoot[2] = L'/';
         std::wstring cfg = L"\"" + job->cmakeExe + L"\" -S \"" + cmakeArgRoot + L"\" -B \"" + buildDir + L"\"";
@@ -1601,21 +2270,35 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         {
             if (!ninja.empty()) cfg += L" -G Ninja";
             else if (fileExists(compDir + L"\\mingw32-make.exe")) cfg += L" -G \"MinGW Makefiles\"";
+            std::wstring cc = joinPath(compDir, L"gcc.exe");
+            if (!compDir.empty() && fileExists(cc))
+                cfg += L" -DCMAKE_C_COMPILER=\"" + cc + L"\"";
             if (!job->compiler.empty() && fileExists(job->compiler))
                 cfg += L" -DCMAKE_CXX_COMPILER=\"" + job->compiler + L"\"";
+            cfg += L" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON";
         }
         push("[cmake configure]\n");
         DWORD exitCode = 1;
         if (!runStep(cfg, job->cmakeRoot, envPath, exitCode))
         { if (isStale()) { cleanup(); delete job; return 0; } push("Failed to launch cmake: " + utf8(job->cmakeExe) + "\n"); finish(1); return 0; }
         if (isStale()) { cleanup(); delete job; return 0; }
-        if (exitCode != 0) { push("\n[compile failed, exit " + std::to_string(exitCode) + "]\n"); finish(exitCode); return 0; }
+        if (exitCode != 0)
+        {
+            push("\n[CatPP tip: missing GLFW/GLAD/GLM? Put libs in third_party\\ or click File -> Setup OpenGL... / Sync CMakeLists.txt]\n");
+            push("\n[compile failed, exit " + std::to_string(exitCode) + "]\n");
+            finish(exitCode); return 0;
+        }
         push("[cmake build]\n");
         std::wstring bld = L"\"" + job->cmakeExe + L"\" --build \"" + buildDir + L"\" --parallel";
         if (!runStep(bld, job->cmakeRoot, envPath, exitCode))
         { if (isStale()) { cleanup(); delete job; return 0; } push("Failed to run cmake --build.\n"); finish(1); return 0; }
         if (isStale()) { cleanup(); delete job; return 0; }
-        if (exitCode != 0) { push("\n[compile failed, exit " + std::to_string(exitCode) + "]\n"); finish(exitCode); return 0; }
+        if (exitCode != 0)
+        {
+            push("\n[CatPP tip: missing GLFW/GLAD/GLM? Put libs in third_party\\ or click File -> Setup OpenGL... / Sync CMakeLists.txt]\n");
+            push("\n[compile failed, exit " + std::to_string(exitCode) + "]\n");
+            finish(exitCode); return 0;
+        }
         std::wstring stem = parseCmakeTarget(job->cmakeRoot);
         if (stem.empty() && !job->srcPath.empty())
         {
@@ -1635,7 +2318,10 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
             finish(1); return 0;
         }
         std::wstring flags = job->compFlags.empty() ? L"-O2" : job->compFlags;
-        std::wstring cCmd = L"\"" + job->compiler + L"\" " + flags + L" \"" + job->srcPath + L"\" -o \"" + job->exePath + L"\"";
+        std::wstring glSummary;
+        std::wstring glArgs = buildAutoGlArgs(job->srcPath, job->cwd, compDir, glSummary);
+        if (!glSummary.empty()) push("[opengl auto-link: " + utf8(glSummary) + "]\n");
+        std::wstring cCmd = L"\"" + job->compiler + L"\" " + flags + L" \"" + job->srcPath + L"\"" + glArgs + L" -o \"" + job->exePath + L"\"";
         DWORD cExit = 1;
         if (!runStep(cCmd, job->cwd, envPath, cExit))
         {
@@ -1646,14 +2332,22 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         if (isStale()) { cleanup(); delete job; return 0; }
         if (cExit != 0 || !fileExists(job->exePath))
         {
+            if (!glSummary.empty())
+                push("\n[CatPP tip: for multi-file OpenGL projects with GLFW/GLAD, click File -> Setup OpenGL...]\n");
             push("\n[compile failed, exit " + std::to_string(cExit) + "]\n");
             finish(cExit); return 0;
         }
     }
+    std::wstring exeDirPath = dirOfPath(runExe);
+    std::wstring runPath = envPath;
+    if (!exeDirPath.empty() && _wcsicmp(exeDirPath.c_str(), compDir.c_str()) != 0)
+        runPath = runPath.empty() ? exeDirPath : (exeDirPath + L";" + runPath);
+    if (!job->cwd.empty() && _wcsicmp(job->cwd.c_str(), exeDirPath.c_str()) != 0 && _wcsicmp(job->cwd.c_str(), compDir.c_str()) != 0)
+        runPath = runPath.empty() ? job->cwd : (runPath + L";" + job->cwd);
     HANDLE rJob = createKillOnCloseJob();
     HANDLE rProc = NULL, rIn = NULL, rOut = NULL;
     std::wstring rCmd = L"\"" + runExe + L"\"";
-    if (!spawnPiped(rCmd, job->cwd, rProc, rIn, rOut, envPath, rJob, true))
+    if (!spawnPiped(rCmd, job->cwd, rProc, rIn, rOut, runPath, rJob, true))
     {
         if (rJob) CloseHandle(rJob);
         push("Failed to launch compiled binary.\n");
@@ -1681,10 +2375,11 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
     std::string rCarry;
     while (ReadFile(rOut, buf, sizeof(buf), &got, NULL) && got > 0)
     {
+        if (isStale()) break;
         std::string ready = decodeUtf8Carry(rCarry, buf, got);
         if (!ready.empty()) push(ready);
     }
-    if (!rCarry.empty()) push(rCarry);
+    if (!isStale() && !rCarry.empty()) push(rCarry);
     CloseHandle(rOut);
     WaitForSingleObject(rProc, INFINITE);
     DWORD rExit = 0; GetExitCodeProcess(rProc, &rExit);
@@ -1704,8 +2399,11 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
     CloseHandle(rProc);
     if (rJob) CloseHandle(rJob);
     if (closeIn) CloseHandle(closeIn);
-    char tail[96]; snprintf(tail, sizeof(tail), "\n[exit %lu \xC2\xB7 %.0f ms]\n", (unsigned long)rExit, ms);
-    push(tail);
+    if (!isStale())
+    {
+        char tail[96]; snprintf(tail, sizeof(tail), "\n[exit %lu \xC2\xB7 %.0f ms]\n", (unsigned long)rExit, ms);
+        push(tail);
+    }
     finish(rExit);
     return 0;
 }
@@ -2455,13 +3153,21 @@ struct Snapshot { std::vector<std::wstring> lines; Pos cur, anc; bool dirty = fa
 enum Lang
 {
     LANG_PLAIN, LANG_CPP, LANG_PY, LANG_BAT, LANG_PS1, LANG_MD, LANG_FLC, LANG_CMAKE,
-    LANG_HTML, LANG_CSS, LANG_JS, LANG_JSON, LANG_RC, LANG_OBJC, LANG_GLSL, LANG_HLSL
+    LANG_HTML, LANG_CSS, LANG_JS, LANG_JSON, LANG_RC, LANG_OBJC, LANG_GLSL, LANG_HLSL, LANG_IN
 };
 static inline bool usesCBlockComments(Lang l)
 {
     return l == LANG_CPP || l == LANG_OBJC || l == LANG_GLSL || l == LANG_HLSL ||
            l == LANG_JS || l == LANG_RC || l == LANG_CSS;
 }
+struct LineLexState
+{
+    uint8_t inBlock = 0;
+    uint8_t rawLang = 0;
+    uint8_t rawSvg = 0;
+    uint8_t rawInBlock = 0;
+    int16_t rawDelimId = -1; // -1=none, >=0 index into Editor::rawDelims (0 = "")
+};
 struct Editor
 {
     std::vector<std::wstring> lines = {L""};
@@ -2478,7 +3184,8 @@ struct Editor
     long long fileSizeBytes = 0;
     ULONGLONG diskMtime = 0;
     std::wstring binReason;
-    std::vector<uint8_t> blockAt;
+    std::vector<LineLexState> lexAt;
+    std::vector<std::wstring> rawDelims;
     bool blockCacheValid = false;
     std::wstring path;
     std::vector<Snapshot> undo, redo;
@@ -2519,9 +3226,20 @@ static Lang langFromPath(const std::wstring &p)
 {
     size_t sl = p.find_last_of(L"\\/");
     std::wstring nm = toLowerW((sl == std::wstring::npos) ? p : p.substr(sl + 1));
-    if (nm == L"cmakelists.txt" || (nm.size() > 9 && nm.compare(nm.size() - 9, 9, L".cmake.in") == 0)) return LANG_CMAKE;
-    if (nm.size() > 9 && nm.compare(nm.size() - 9, 9, L".plist.in") == 0) return LANG_HTML;
-    return langFromExt(fileExtLower(p));
+    if (nm == L"cmakelists.txt") return LANG_CMAKE;
+    std::wstring e = fileExtLower(p);
+    if (e == L"in" && nm.size() > 3)
+    {
+        std::wstring base = nm.substr(0, nm.size() - 3);
+        size_t dot = base.find_last_of(L'.');
+        if (dot != std::wstring::npos && dot > 0)
+        {
+            Lang bl = langFromExt(base.substr(dot + 1));
+            if (bl != LANG_PLAIN) return bl;
+        }
+        return LANG_IN; // .pc.in, Doxyfile.in, generic .in template
+    }
+    return langFromExt(e);
 }
 static inline bool isMdDoc() { return !ed.isBinary && ed.lang == LANG_MD; }
 static inline bool isSvgDoc() { return !ed.isBinary && fileExtLower(ed.path) == L"svg"; }
@@ -2646,6 +3364,13 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
     size_t dot = nm.find_last_of(L'.');
     if (dot == std::wstring::npos || dot == 0) ext.clear();
     else ext.assign(nm, dot + 1);
+    bool isTplIn = (ext == L"in");
+    if (isTplIn && nm.size() > 3)
+    {
+        std::wstring base = nm.substr(0, nm.size() - 3);
+        size_t bdot = base.find_last_of(L'.');
+        if (bdot != std::wstring::npos && bdot > 0) ext = base.substr(bdot + 1);
+    }
     auto drawDoc = [&](Pen &pen) {
         int x0 = snap(0.18f), x1 = snap(0.62f), x2 = snap(0.84f);
         int y0 = snapy(0.08f), y1 = snapy(0.30f), y2 = snapy(0.92f);
@@ -2662,7 +3387,7 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
     auto drawTag = [&](const wchar_t *txt, COLORREF col) {
         SelectObject(dc, gFontTiny);
         SetTextColor(dc, col);
-        RECT tr{x - dpx(1), y, x + sz + dpx(1), y + sz};
+        RECT tr{x, y, x + sz, y + sz};
         DrawTextW(dc, txt, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, gFontUI);
     };
@@ -2922,6 +3647,7 @@ static void drawFileIcon(HDC dc, const std::wstring &name, bool isDir, bool isOp
         g.SetSmoothingMode(prevSm);
         return;
     }
+    if (isTplIn) { drawTag(L"IN", cMain); return; }
     drawDoc(pDim);
     g.SetSmoothingMode(prevSm);
 }
@@ -3179,7 +3905,7 @@ static bool loadRecoveredBuffer()
         ed.cur = ed.anc = {0, 0};
         ed.scrollY = ed.targetScrollY = ed.scrollX = 0;
         ed.isBinary = false; ed.isImage = false; ed.binReason.clear();
-        ed.blockCacheValid = false; ed.blockAt.clear();
+        ed.blockCacheValid = false; ed.lexAt.clear(); ed.rawDelims.clear();
         ed.fileSizeBytes = (long long)w.size();
         ed.dirty = true;
         setLinesFromWide(w);
@@ -3360,9 +4086,9 @@ static bool restoreFromCache(const std::wstring &p)
     ed.undo = std::move(s.undo); ed.redo = std::move(s.redo); ed.dirty = s.dirty;
     ed.isBinary = s.isBinary; ed.isImage = s.isImage; ed.isCpp = s.isCpp; ed.binReason.clear();
     ed.lang = s.lang; ed.flcType = s.flcType; ed.fileSizeBytes = s.fileSizeBytes; ed.diskMtime = s.diskMtime;
-    ed.blockCacheValid = false; ed.blockAt.clear();
+    ed.blockCacheValid = false; ed.lexAt.clear(); ed.rawDelims.clear();
     gFlcSource = s.flcSource; gFlcPanX = gFlcPanY = 0.0f; gFlcZoom = 1.0f;
-    gDocPreview = s.docPreview; gMdScroll = 0; gMdScrollAnim = 0.0; gPrevToggleAlpha = 0.0f; gPrevHoverZone = false;
+    gDocPreview = s.docPreview; gMdScroll = 0; gMdScrollAnim = 0.0; gMdWheelAcc = 0; gPrevToggleAlpha = 0.0f; gPrevHoverZone = false;
     gSvgPanX = gSvgPanY = 0.0f; gSvgZoom = 1.0f;
     gCaretLeadX = gCaretTrailX = gCaretLeadY = gCaretTrailY = -1.0f;
     gVisValid = false; gEdVer++; gRecoveredNotice = false;
@@ -3549,7 +4275,7 @@ static void loadFileByPath(const std::wstring &p, bool cacheCurrent = true)
     ed.fileSizeBytes = fsz;
     ed.diskMtime = fileMtime(p);
     ed.blockCacheValid = false;
-    ed.blockAt.clear();
+    ed.lexAt.clear(); ed.rawDelims.clear();
     gVisValid = false;
     gEdVer++;
     if (!hasAnyDirtyBuffer()) clearRecoveryFiles();
@@ -3558,7 +4284,7 @@ static void loadFileByPath(const std::wstring &p, bool cacheCurrent = true)
     ed.flcType = flcTypeFromExt(ext);
     ed.isCpp = (ed.lang == LANG_CPP);
     gFlcSource = false; gFlcPanX = gFlcPanY = 0.0f; gFlcZoom = 1.0f;
-    gDocPreview = false; gMdScroll = 0; gMdScrollAnim = 0.0; gPrevToggleAlpha = 0.0f; gPrevHoverZone = false;
+    gDocPreview = false; gMdScroll = 0; gMdScrollAnim = 0.0; gMdWheelAcc = 0; gPrevToggleAlpha = 0.0f; gPrevHoverZone = false;
     gSvgPanX = gSvgPanY = 0.0f; gSvgZoom = 1.0f;
     gCaretLeadX = gCaretTrailX = gCaretLeadY = gCaretTrailY = -1.0f;
 
@@ -4248,13 +4974,295 @@ static std::wstring wordBeforeCursor()
     return ln.substr(i, ed.cur.col - i);
 }
 
+static int wheelLines()
+{
+    UINT wl = 3;
+    if (!SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &wl, 0)) wl = 3;
+    if (wl == 0) wl = 3;
+    return (wl == WHEEL_PAGESCROLL) ? -1 : (int)std::min<UINT>(wl, 20);
+}
+static inline bool isIdentChW(wchar_t c) { return iswalnum(c) || c == L'_'; }
+static const std::wstring &rawDelimStr(int id)
+{
+    static const std::wstring kEmpty;
+    if (id >= 0 && id < (int)ed.rawDelims.size()) return ed.rawDelims[id];
+    return kEmpty;
+}
+static int rawDelimIndex(const std::wstring &delim)
+{
+    if (ed.rawDelims.empty()) ed.rawDelims.push_back(L"");
+    for (size_t i = 0; i < ed.rawDelims.size(); i++)
+        if (ed.rawDelims[i] == delim) return (int)i;
+    if (ed.rawDelims.size() >= 256) return -1;
+    ed.rawDelims.push_back(delim);
+    return (int)ed.rawDelims.size() - 1;
+}
+static bool isRawStringStart(const std::wstring &ln, size_t i, std::wstring &outDelim, size_t &outBodyStart)
+{
+    size_t n = ln.size();
+    if (i + 2 >= n || ln[i] != L'R' || ln[i + 1] != L'"') return false;
+    if (i > 0)
+    {
+        wchar_t p = ln[i - 1];
+        bool okPrefix = !isIdentChW(p);
+        if (!okPrefix && (p == L'L' || p == L'u' || p == L'U'))
+            okPrefix = (i == 1 || !isIdentChW(ln[i - 2]));
+        else if (!okPrefix && p == L'8' && i >= 2 && ln[i - 2] == L'u')
+            okPrefix = (i == 2 || !isIdentChW(ln[i - 3]));
+        if (!okPrefix) return false;
+    }
+    size_t open = ln.find(L'(', i + 2);
+    if (open == std::wstring::npos || open - (i + 2) > 16) return false;
+    for (size_t k = i + 2; k < open; k++)
+    {
+        wchar_t ch = ln[k];
+        if (ch == L')' || ch == L'\\' || iswspace(ch)) return false;
+    }
+    outDelim = ln.substr(i + 2, open - (i + 2));
+    outBodyStart = open + 1;
+    return true;
+}
+static size_t findRawStringEnd(const std::wstring &ln, size_t from, const std::wstring &delim)
+{
+    size_t p = from, n = ln.size(), dl = delim.size();
+    while ((p = ln.find(L')', p)) != std::wstring::npos)
+    {
+        if (p + 1 + dl < n && (dl == 0 || ln.compare(p + 1, dl, delim) == 0) && ln[p + 1 + dl] == L'"')
+            return p;
+        p++;
+    }
+    return std::wstring::npos;
+}
+static Lang detectRawLangSeg(const std::wstring &delim, const std::wstring *single, const std::vector<std::wstring> *lines, size_t startRow, size_t bodyStart, bool &outSvg)
+{
+    outSvg = false;
+    bool maybeSvg = false;
+    std::wstring dl = toLowerW(delim);
+    if (!dl.empty())
+    {
+        if (dl == L"glsl" || dl == L"vert" || dl == L"frag" || dl == L"geom" || dl == L"comp" ||
+            dl == L"shader" || dl == L"vs" || dl == L"fs" || dl.find(L"glsl") != std::wstring::npos) return LANG_GLSL;
+        if (dl == L"hlsl" || dl == L"fx" || dl.find(L"hlsl") != std::wstring::npos) return LANG_HLSL;
+        if (dl == L"svg" || dl.find(L"svg") != std::wstring::npos) { outSvg = true; return LANG_HTML; }
+        if (dl == L"html" || dl == L"xml" || dl.find(L"html") != std::wstring::npos || dl.find(L"xml") != std::wstring::npos) return LANG_HTML;
+        if (dl == L"css" || dl.find(L"css") != std::wstring::npos) return LANG_CSS;
+        if (dl == L"json" || dl.find(L"json") != std::wstring::npos) return LANG_JSON;
+        if (dl == L"js" || dl == L"javascript" || dl == L"mjs") return LANG_JS;
+    }
+    int glScore = 0, hlScore = 0, htmlScore = 0, jsonScore = 0;
+    size_t total = single ? 1 : (lines ? lines->size() : 0);
+    size_t maxRow = std::min(total, startRow + 64);
+    for (size_t r = startRow; r < maxRow; r++)
+    {
+        const std::wstring &ln = single ? *single : (*lines)[r];
+        size_t s0 = (r == startRow) ? std::min(bodyStart, ln.size()) : 0;
+        size_t s1 = findRawStringEnd(ln, s0, delim);
+        std::wstring_view seg(ln.data() + s0, ((s1 == std::wstring::npos) ? ln.size() : s1) - s0);
+        if (seg.find(L"#version") != std::wstring_view::npos || seg.find(L"gl_Position") != std::wstring_view::npos ||
+            seg.find(L"gl_FragCoord") != std::wstring_view::npos || seg.find(L"gl_FragColor") != std::wstring_view::npos ||
+            seg.find(L"gl_GlobalInvocationID") != std::wstring_view::npos || seg.find(L"gl_VertexID") != std::wstring_view::npos ||
+            seg.find(L"gl_InstanceID") != std::wstring_view::npos || seg.find(L"FragColor") != std::wstring_view::npos ||
+            seg.find(L"sampler2D") != std::wstring_view::npos || seg.find(L"samplerCube") != std::wstring_view::npos ||
+            seg.find(L"layout (") != std::wstring_view::npos || seg.find(L"texture(") != std::wstring_view::npos ||
+            seg.find(L"discard;") != std::wstring_view::npos) glScore += 3;
+        if (seg.find(L"vec2") != std::wstring_view::npos || seg.find(L"vec3") != std::wstring_view::npos ||
+            seg.find(L"vec4") != std::wstring_view::npos || seg.find(L"mat4") != std::wstring_view::npos ||
+            seg.find(L"in vec") != std::wstring_view::npos || seg.find(L"out vec") != std::wstring_view::npos ||
+            seg.find(L"uniform ") != std::wstring_view::npos) glScore++;
+        if (seg.find(L"cbuffer") != std::wstring_view::npos || seg.find(L"SV_Position") != std::wstring_view::npos ||
+            seg.find(L"SV_Target") != std::wstring_view::npos || seg.find(L"Texture2D") != std::wstring_view::npos ||
+            seg.find(L"float4x4") != std::wstring_view::npos) hlScore += 3;
+        if (seg.find(L"float4") != std::wstring_view::npos || seg.find(L"SamplerState") != std::wstring_view::npos) hlScore++;
+        if (seg.find(L"<svg") != std::wstring_view::npos) { maybeSvg = true; htmlScore += 4; }
+        if (seg.find(L"<html") != std::wstring_view::npos || seg.find(L"<!DOCTYPE") != std::wstring_view::npos ||
+            seg.find(L"<?xml") != std::wstring_view::npos || seg.find(L"</div") != std::wstring_view::npos) htmlScore += 3;
+        if (seg.find(L"{\"") != std::wstring_view::npos && seg.find(L"\":") != std::wstring_view::npos) jsonScore += 2;
+        if (s1 != std::wstring::npos) break;
+    }
+    if (glScore >= 2 && glScore >= hlScore) return LANG_GLSL;
+    if (hlScore >= 2) return LANG_HLSL;
+    if (htmlScore >= 2) { outSvg = maybeSvg; return LANG_HTML; }
+    if (jsonScore >= 2 && glScore == 0 && hlScore == 0) return LANG_JSON;
+    return LANG_PLAIN;
+}
+static Lang detectRawLang(const std::wstring &delim, const std::vector<std::wstring> &lines, size_t startRow, size_t bodyStart, bool &outSvg)
+{
+    return detectRawLangSeg(delim, NULL, &lines, startRow, bodyStart, outSvg);
+}
+static COLORREF blendRgb(COLORREF a, COLORREF b, float f)
+{
+    return RGB((int)(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * f),
+               (int)(GetGValue(a) + (GetGValue(b) - GetGValue(a)) * f),
+               (int)(GetBValue(a) + (GetBValue(b) - GetBValue(a)) * f));
+}
+static ThemeColors makeRawCodeTheme(const ThemeColors &t)
+{
+    ThemeColors rt = t;
+    rt.text    = blendRgb(t.text,    t.string, 0.36f);
+    rt.keyword = blendRgb(t.keyword, t.string, 0.38f);
+    rt.type    = blendRgb(t.type,    t.string, 0.38f);
+    rt.func    = blendRgb(t.func,    t.string, 0.38f);
+    rt.number  = blendRgb(t.number,  t.string, 0.32f);
+    rt.preproc = blendRgb(t.preproc, t.string, 0.35f);
+    rt.op      = blendRgb(t.op,      t.string, 0.42f);
+    rt.comment = blendRgb(t.comment, t.string, 0.25f);
+    return rt;
+}
+static void ensureLexCache()
+{
+    if (!usesCBlockComments(ed.lang)) return;
+    if (ed.blockCacheValid && ed.lexAt.size() == ed.lines.size()) return;
+    ed.lexAt.assign(ed.lines.size(), LineLexState{});
+    ed.rawDelims.clear();
+    ed.rawDelims.push_back(L"");
+    LineLexState st{};
+    bool allowRaw = (ed.lang == LANG_CPP || ed.lang == LANG_OBJC);
+    for (size_t r = 0; r < ed.lines.size(); r++)
+    {
+        ed.lexAt[r] = st;
+        const std::wstring &ln = ed.lines[r];
+        size_t i = 0;
+        auto scanRawComments = [&](size_t a, size_t b) {
+            if (!usesCBlockComments((Lang)st.rawLang)) return;
+            wchar_t rs = 0;
+            for (size_t q = a; q < b; q++)
+            {
+                if (rs) { if (ln[q] == L'\\' && q + 1 < b) q++; else if (ln[q] == rs) rs = 0; continue; }
+                if (!st.rawInBlock && (ln[q] == L'"' || ln[q] == L'\'')) { rs = ln[q]; continue; }
+                if (q + 1 >= b) break;
+                if (!st.rawInBlock && st.rawLang != LANG_CSS && ln[q] == L'/' && ln[q + 1] == L'/') break;
+                if (!st.rawInBlock && ln[q] == L'/' && ln[q + 1] == L'*') { st.rawInBlock = 1; q++; }
+                else if (st.rawInBlock && ln[q] == L'*' && ln[q + 1] == L'/') { st.rawInBlock = 0; q++; }
+            }
+        };
+        if (st.rawDelimId >= 0)
+        {
+            const std::wstring &dm = rawDelimStr(st.rawDelimId);
+            size_t endR = findRawStringEnd(ln, 0, dm);
+            if (endR == std::wstring::npos) { scanRawComments(0, ln.size()); continue; }
+            i = endR + 1 + dm.size() + 1;
+            st.rawDelimId = -1; st.rawLang = 0; st.rawSvg = 0; st.rawInBlock = 0;
+        }
+        wchar_t inStr = 0;
+        for (; i < ln.size(); i++)
+        {
+            if (inStr)
+            {
+                if (ln[i] == L'\\' && i + 1 < ln.size()) { i++; continue; }
+                if (ln[i] == inStr) inStr = 0;
+                continue;
+            }
+            if (!st.inBlock && allowRaw && ln[i] == L'R')
+            {
+                std::wstring dm; size_t bs = 0;
+                if (isRawStringStart(ln, i, dm, bs))
+                {
+                    size_t endR = findRawStringEnd(ln, bs, dm);
+                    if (endR == std::wstring::npos)
+                    {
+                        int rid = rawDelimIndex(dm);
+                        if (rid >= 0)
+                        {
+                            bool isSvg = false;
+                            Lang rl = detectRawLang(dm, ed.lines, r, bs, isSvg);
+                            st.rawDelimId = (int16_t)rid;
+                            st.rawLang = (uint8_t)rl;
+                            st.rawSvg = (rl == LANG_HTML && isSvg) ? 1 : 0;
+                            st.rawInBlock = 0;
+                            scanRawComments(bs, ln.size());
+                        }
+                        break;
+                    }
+                    i = endR + 1 + dm.size();
+                    continue;
+                }
+            }
+            if (!st.inBlock && ln[i] == L'\'' && i > 0 && i + 1 < ln.size() && iswalnum(ln[i - 1]) && iswalnum(ln[i + 1])) continue;
+            if (!st.inBlock && (ln[i] == L'"' || ln[i] == L'\'')) { inStr = ln[i]; continue; }
+            if (i + 1 >= ln.size()) break;
+            if (ed.lang != LANG_CSS && !st.inBlock && ln[i] == L'/' && ln[i + 1] == L'/') break;
+            if (!st.inBlock && ln[i] == L'/' && ln[i + 1] == L'*') { st.inBlock = 1; i++; }
+            else if (st.inBlock && ln[i] == L'*' && ln[i + 1] == L'/') { st.inBlock = 0; i++; }
+        }
+    }
+    ed.blockCacheValid = true;
+}
+static int rawStringSnipGroupAt(Pos pos)
+{
+    if (ed.lang != LANG_CPP && ed.lang != LANG_OBJC) return -1;
+    if (pos.row < 0 || pos.row >= (int)ed.lines.size()) return -1;
+    ensureLexCache();
+    LineLexState st = (pos.row < (int)ed.lexAt.size()) ? ed.lexAt[pos.row] : LineLexState{};
+    const std::wstring &ln = ed.lines[pos.row];
+    size_t lim = (size_t)std::clamp(pos.col, 0, (int)ln.size());
+    size_t i = 0;
+    if (st.rawDelimId >= 0)
+    {
+        const std::wstring &dm = rawDelimStr(st.rawDelimId);
+        size_t endR = findRawStringEnd(ln, 0, dm);
+        if (endR == std::wstring::npos || lim <= endR)
+        {
+            if (st.rawLang == LANG_HTML && st.rawSvg) return SNIP_SVG;
+            if (st.rawLang == LANG_GLSL) return SNIP_GLSL;
+            if (st.rawLang == LANG_HLSL) return SNIP_HLSL;
+            return -2;
+        }
+        i = endR + 1 + dm.size() + 1;
+        st.rawDelimId = -1; st.rawLang = 0; st.rawSvg = 0;
+    }
+    bool inBlk = (st.inBlock != 0);
+    wchar_t inStr = 0;
+    for (; i < lim; i++)
+    {
+        if (inStr)
+        {
+            if (ln[i] == L'\\' && i + 1 < ln.size()) { i++; continue; }
+            if (ln[i] == inStr) inStr = 0;
+            continue;
+        }
+        if (inBlk)
+        {
+            if (i + 1 < ln.size() && ln[i] == L'*' && ln[i + 1] == L'/') { inBlk = false; i++; }
+            continue;
+        }
+        if (ln[i] == L'/' && i + 1 < ln.size() && ln[i + 1] == L'/') return -1;
+        if (ln[i] == L'/' && i + 1 < ln.size() && ln[i + 1] == L'*') { inBlk = true; i++; continue; }
+        if (ln[i] == L'R')
+        {
+            std::wstring dm; size_t bs = 0;
+            if (isRawStringStart(ln, i, dm, bs))
+            {
+                size_t endR = findRawStringEnd(ln, bs, dm);
+                if (lim >= bs && (endR == std::wstring::npos || lim <= endR))
+                {
+                    bool isSvg = false;
+                    Lang rl = detectRawLang(dm, ed.lines, (size_t)pos.row, bs, isSvg);
+                    if (rl == LANG_HTML && isSvg) return SNIP_SVG;
+                    if (rl == LANG_GLSL) return SNIP_GLSL;
+                    if (rl == LANG_HLSL) return SNIP_HLSL;
+                    return -2;
+                }
+                if (endR == std::wstring::npos) return -1;
+                i = endR + 1 + dm.size();
+                continue;
+            }
+        }
+        if (ln[i] == L'\'' && i > 0 && i + 1 < ln.size() && iswalnum(ln[i - 1]) && iswalnum(ln[i + 1])) continue;
+        if (ln[i] == L'"' || ln[i] == L'\'') { inStr = ln[i]; continue; }
+    }
+    return -1;
+}
 static int activeSnipGroup()
 {
+    int rawGrp = rawStringSnipGroupAt(ed.cur);
+    if (rawGrp == -2) return -1;
+    if (rawGrp >= 0) return rawGrp;
     if (ed.lang == LANG_CPP) return SNIP_CPP;
     if (ed.lang == LANG_OBJC) return SNIP_OBJC;
     if (ed.lang == LANG_GLSL) return SNIP_GLSL;
     if (ed.lang == LANG_HLSL) return SNIP_HLSL;
     if (ed.lang == LANG_MD) return SNIP_MD;
+    if (ed.lang == LANG_CMAKE) return SNIP_CMAKE;
     if (isSvgDoc()) return SNIP_SVG;
     return -1;
 }
@@ -4641,10 +5649,11 @@ static bool newEmptyBuffer()
     ed.flcType = 0;
     ed.lang = LANG_CPP;
     ed.blockCacheValid = false;
+    ed.lexAt.clear(); ed.rawDelims.clear();
     ed.fileSizeBytes = 0;
     ed.diskMtime = 0;
     gFlcSource = false; gFlcPanX = gFlcPanY = 0.0f; gFlcZoom = 1.0f;
-    gDocPreview = false; gMdScroll = 0; gMdScrollAnim = 0.0; gPrevToggleAlpha = 0.0f; gPrevHoverZone = false;
+    gDocPreview = false; gMdScroll = 0; gMdScrollAnim = 0.0; gMdWheelAcc = 0; gPrevToggleAlpha = 0.0f; gPrevHoverZone = false;
     gSvgPanX = gSvgPanY = 0.0f; gSvgZoom = 1.0f;
     gCaretLeadX = gCaretTrailX = gCaretLeadY = gCaretTrailY = -1.0f;
     gVisValid = false;
@@ -4685,7 +5694,7 @@ static void toggleComment()
         if (b.row > a.row && b.col == 0) r1--;
     }
     if (ed.lang == LANG_MD || ed.lang == LANG_HTML || ed.lang == LANG_JSON || ed.lang == LANG_CSS) return;
-    const wchar_t *pfx = (ed.lang == LANG_PY || ed.lang == LANG_PS1 || ed.lang == LANG_CMAKE) ? L"#" : (ed.lang == LANG_BAT ? L"::" : L"//");
+    const wchar_t *pfx = (ed.lang == LANG_PY || ed.lang == LANG_PS1 || ed.lang == LANG_CMAKE || ed.lang == LANG_IN) ? L"#" : (ed.lang == LANG_BAT ? L"::" : L"//");
     size_t plen = wcslen(pfx);
     bool addComment = false;
     for (int r = r0; r <= r1; r++)
@@ -5070,7 +6079,16 @@ static void startRun()
     std::wstring cmakeRoot = findCMakeRoot(ed.path);
     bool isCmake = !cmakeRoot.empty() && !tempSrc;
     std::wstring cmakeExe = isCmake ? findCMake() : L"";
-    if (isCmake) cwd = cmakeRoot;
+    if (isCmake)
+    {
+        cwd = cmakeRoot;
+        if (isCatppManagedCmake(joinPath(cmakeRoot, L"CMakeLists.txt")))
+        {
+            std::wstring syncMsg;
+            if (syncAutoCMake(cmakeRoot, false, syncMsg) && !syncMsg.empty())
+                appendPipeUtf8(false, "[auto-cmake] " + toUtf8(syncMsg) + "\n");
+        }
+    }
     gLastRunCwd = cwd;
     gLastRunBuildDir = isCmake ? joinPath(cmakeRoot, L"build") : L"";
     RunJob *job = new RunJob{srcPath, exePath, gCompilerPath, gSet.compFlags, cwd, cmakeExe, cmakeRoot, gen, tempSrc, isCmake};
@@ -5175,15 +6193,18 @@ static constexpr std::wstring_view OBJC_KW[] = {
     L"readwrite", L"retain", L"self", L"strong", L"super", L"weak"
 };
 static constexpr std::wstring_view GLSL_KW[] = {
-    L"attribute", L"centroid", L"discard", L"flat", L"highp", L"in", L"inout", L"layout",
-    L"lowp", L"mediump", L"noperspective", L"out", L"patch", L"precision", L"sample",
-    L"smooth", L"subroutine", L"uniform", L"varying"
+    L"attribute", L"binding", L"buffer", L"centroid", L"coherent", L"compatibility", L"core",
+    L"discard", L"es", L"flat", L"highp", L"in", L"inout", L"layout", L"location",
+    L"lowp", L"mediump", L"noperspective", L"out", L"patch", L"precision", L"readonly",
+    L"restrict", L"sample", L"smooth", L"std140", L"std430", L"subroutine", L"uniform",
+    L"varying", L"writeonly"
 };
 static constexpr std::wstring_view GLSL_TYPES[] = {
-    L"bvec2", L"bvec3", L"bvec4", L"dvec2", L"dvec3", L"dvec4", L"image2D",
+    L"bvec2", L"bvec3", L"bvec4", L"dmat2", L"dmat3", L"dmat4",
+    L"dvec2", L"dvec3", L"dvec4", L"image2D", L"isampler2D",
     L"ivec2", L"ivec3", L"ivec4", L"mat2", L"mat3", L"mat4",
-    L"sampler2D", L"sampler2DArray", L"sampler3D", L"samplerCube", L"uint",
-    L"uvec2", L"uvec3", L"uvec4", L"vec2", L"vec3", L"vec4"
+    L"sampler2D", L"sampler2DArray", L"sampler2DMS", L"sampler3D", L"samplerCube",
+    L"uint", L"usampler2D", L"uvec2", L"uvec3", L"uvec4", L"vec2", L"vec3", L"vec4"
 };
 static constexpr std::wstring_view HLSL_KW[] = {
     L"cbuffer", L"clip", L"column_major", L"discard", L"groupshared", L"in", L"inout",
@@ -5314,7 +6335,12 @@ static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const 
                     if (ac == L'@')
                     {
                         size_t e = ln.find(L'@', i + 1);
-                        if (e != std::wstring::npos && e > i + 1 && e - i < 48) { emit(i, e + 1, t.preproc); i = e + 1; continue; }
+                        if (e != std::wstring::npos && e > i + 1 && e - i < 64)
+                        {
+                            bool okVar = true;
+                            for (size_t q = i + 1; q < e; q++) if (!iswalnum(ln[q]) && ln[q] != L'_') { okVar = false; break; }
+                            if (okVar) { emit(i, e + 1, t.preproc); i = e + 1; continue; }
+                        }
                     }
                     if (iswalpha(ac) || ac == L'_' || ac == L':')
                     {
@@ -5392,8 +6418,21 @@ static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const 
     while (i < n && x <= clipRight)
     {
         wchar_t c = ln[i];
-        if ((lang == LANG_PY || lang == LANG_PS1 || lang == LANG_CMAKE) && c == L'#') { emit(i, n, t.comment); return; }
-        if (lang == LANG_CMAKE && c == L'@')
+        if ((lang == LANG_PY || lang == LANG_PS1 || lang == LANG_CMAKE || lang == LANG_IN) && c == L'#')
+        {
+            if (lang == LANG_IN && i == fn)
+            {
+                size_t k = i + 1; while (k < n && (iswalnum(ln[k]) || ln[k] == L'_')) k++;
+                static constexpr std::wstring_view kInPP[] = {
+                    L"#cmakedefine", L"#cmakedefine01", L"#define", L"#elif", L"#else",
+                    L"#endif", L"#error", L"#if", L"#ifdef", L"#ifndef", L"#include", L"#pragma", L"#undef"
+                };
+                if (inSortedList(std::wstring_view(ln.data() + i, k - i), kInPP))
+                { emit(i, k, t.preproc); i = k; continue; }
+            }
+            emit(i, n, t.comment); return;
+        }
+        if ((lang == LANG_CMAKE || lang == LANG_IN) && c == L'@')
         {
             size_t e = ln.find(L'@', i + 1);
             if (e != std::wstring::npos && e > i + 1 && e - i < 64)
@@ -5403,7 +6442,7 @@ static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const 
                 if (okVar) { emit(i, e + 1, t.preproc); i = e + 1; continue; }
             }
         }
-        if (lang == LANG_CMAKE && c == L'$')
+        if ((lang == LANG_CMAKE || lang == LANG_IN) && c == L'$')
         {
             size_t br = ln.find(L'{', i + 1);
             if (br != std::wstring::npos && (br == i + 1 || ln.compare(i + 1, br - i - 1, L"ENV") == 0 || ln.compare(i + 1, br - i - 1, L"CACHE") == 0))
@@ -5412,6 +6451,39 @@ static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const 
                 size_t k = (cl == std::wstring::npos) ? n : cl + 1;
                 emit(i, k, t.type); i = k; continue;
             }
+        }
+        if (lang == LANG_IN)
+        {
+            if (c == L'-' && i + 1 < n && (iswalpha(ln[i + 1]) || ln[i + 1] == L'-') && (i == 0 || iswspace(ln[i - 1])))
+            {
+                size_t k = i + 1;
+                while (k < n && !iswspace(ln[k]) && ln[k] != L'=' && ln[k] != L':') k++;
+                emit(i, k, t.func); i = k; continue;
+            }
+            if (c == L'"' || c == L'\'')
+            {
+                size_t k = i + 1;
+                while (k < n && ln[k] != c) { if (ln[k] == L'\\' && k + 1 < n) k++; k++; }
+                if (k < n) k++;
+                emit(i, k, t.string); i = k; continue;
+            }
+            if (iswdigit(c)) { size_t k = i + 1; while (k < n && (iswalnum(ln[k]) || ln[k] == L'.')) k++; emit(i, k, t.number); i = k; continue; }
+            if (iswalpha(c) || c == L'_')
+            {
+                size_t k = i + 1;
+                while (k < n && (iswalnum(ln[k]) || ln[k] == L'_' || ln[k] == L'.')) k++;
+                size_t af = k; while (af < n && iswspace(ln[af])) af++;
+                std::wstring_view wd(ln.data() + i, k - i);
+                std::wstring lo = toLowerW(wd);
+                COLORREF col = t.text;
+                if (af < n && (ln[af] == L'=' || ln[af] == L':') && (i == fn || (fn != std::wstring::npos && ln.compare(fn, 12, L"#cmakedefine") != 0))) col = t.type;
+                else if (lo == L"on" || lo == L"off" || lo == L"yes" || lo == L"no" || lo == L"true" || lo == L"false") col = t.keyword;
+                else if (lo == L"requires" || lo == L"version" || lo == L"name" || lo == L"description" || lo == L"url" || lo == L"libs" || lo == L"cflags") col = t.type;
+                emit(i, k, col); i = k; continue;
+            }
+            emit(i, i + 1, wcschr(L"=+-*/<>!&|^:;,.(){}[]@", c) ? t.op : t.text);
+            i++;
+            continue;
         }
         if (lang == LANG_PY && c == L'@' && i == fn) { size_t k = i + 1; while (k < n && (iswalnum(ln[k]) || ln[k] == L'_' || ln[k] == L'.')) k++; emit(i, k, t.preproc); i = k; continue; }
         if (lang == LANG_PS1 && c == L'$') { size_t k = i + 1; while (k < n && (iswalnum(ln[k]) || ln[k] == L'_' || ln[k] == L':')) k++; emit(i, k, t.type); i = k; continue; }
@@ -5457,7 +6529,7 @@ static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const 
         i++;
     }
 }
-static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, const ThemeColors &t, bool &inBlockComment, int clipLeft, int clipRight, Lang lang = LANG_CPP)
+static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, const ThemeColors &t, bool &inBlockComment, int clipLeft, int clipRight, Lang lang = LANG_CPP, LineLexState *ioRaw = NULL, int rawRow = -1, int rowTopPx = -1)
 {
     int x = x0;
     size_t i = 0, n = ln.size();
@@ -5474,12 +6546,44 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
         }
         x += sz.cx;
     };
+    auto emitRawSpan = [&](size_t a, size_t b, Lang rLang, bool &ioRawBlk) {
+        if (b <= a) return;
+        if (rLang == LANG_PLAIN) { emit(a, b, t.string); return; }
+        SIZE sz{};
+        GetTextExtentPoint32W(dc, ln.data() + a, (int)(b - a), &sz);
+        int segW = (int)sz.cx;
+        if (x + segW >= clipLeft && x <= clipRight)
+        {
+            int bx0 = std::max(clipLeft, x), bx1 = std::min(clipRight, x + segW);
+            int by0 = (rowTopPx >= 0) ? rowTopPx : y;
+            int by1 = (rowTopPx >= 0) ? (rowTopPx + gLineH) : (y + std::max(gCaretH, gLineH));
+            if (bx1 > bx0) fillRectFast(dc, RECT{bx0, by0, bx1, by1}, blendRgb(t.bgEditor, t.string, 0.065f));
+            ThemeColors rt = makeRawCodeTheme(t);
+            std::wstring sub = ln.substr(a, b - a);
+            if (usesCBlockComments(rLang)) drawHighlightedLine(dc, sub, x, y, rt, ioRawBlk, clipLeft, clipRight, rLang);
+            else drawScriptLine(dc, sub, x, y, rt, clipLeft, clipRight, rLang);
+        }
+        x += segW;
+    };
+
+    if (ioRaw && ioRaw->rawDelimId >= 0)
+    {
+        const std::wstring &dm = rawDelimStr(ioRaw->rawDelimId);
+        size_t endR = findRawStringEnd(ln, 0, dm);
+        bool rBlk = (ioRaw->rawInBlock != 0);
+        if (endR == std::wstring::npos) { emitRawSpan(0, n, (Lang)ioRaw->rawLang, rBlk); return; }
+        emitRawSpan(0, endR, (Lang)ioRaw->rawLang, rBlk);
+        size_t closeEnd = endR + 1 + dm.size() + 1;
+        emit(endR, closeEnd, t.string);
+        i = closeEnd;
+        ioRaw->rawDelimId = -1; ioRaw->rawLang = 0; ioRaw->rawSvg = 0; ioRaw->rawInBlock = 0;
+    }
 
     if (inBlockComment)
     {
-        size_t end = ln.find(L"*/");
-        if (end == std::wstring::npos) { emit(0, n, t.comment); return; }
-        emit(0, end + 2, t.comment);
+        size_t end = ln.find(L"*/", i);
+        if (end == std::wstring::npos) { emit(i, n, t.comment); return; }
+        emit(i, end + 2, t.comment);
         i = end + 2;
         inBlockComment = false;
     }
@@ -5517,6 +6621,40 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
             emit(i, end + 2, t.comment);
             i = end + 2;
             continue;
+        }
+        if ((lang == LANG_CPP || lang == LANG_OBJC) && c == L'R')
+        {
+            std::wstring dm; size_t bs = 0;
+            if (isRawStringStart(ln, i, dm, bs))
+            {
+                bool isSvg = false;
+                Lang rl = (rawRow >= 0 && rawRow < (int)ed.lines.size())
+                              ? detectRawLang(dm, ed.lines, (size_t)rawRow, bs, isSvg)
+                              : detectRawLangSeg(dm, &ln, NULL, 0, bs, isSvg);
+                emit(i, bs, t.string);
+                size_t endR = findRawStringEnd(ln, bs, dm);
+                bool rBlk = false;
+                if (endR == std::wstring::npos)
+                {
+                    emitRawSpan(bs, n, rl, rBlk);
+                    return;
+                }
+                emitRawSpan(bs, endR, rl, rBlk);
+                size_t closeEnd = endR + 1 + dm.size() + 1;
+                emit(endR, closeEnd, t.string);
+                i = closeEnd;
+                continue;
+            }
+        }
+        if (lang != LANG_OBJC && lang != LANG_CSS && c == L'@' && rawRow >= 0 && fileExtLower(ed.path) == L"in")
+        {
+            size_t e = ln.find(L'@', i + 1);
+            if (e != std::wstring::npos && e > i + 1 && e - i < 64)
+            {
+                bool okVar = true;
+                for (size_t q = i + 1; q < e; q++) if (!iswalnum(ln[q]) && ln[q] != L'_') { okVar = false; break; }
+                if (okVar) { emit(i, e + 1, t.preproc); i = e + 1; continue; }
+            }
         }
         if (lang == LANG_OBJC && c == L'@')
         {
@@ -5594,6 +6732,12 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
                 else if (lang == LANG_GLSL && (inSortedList(word, GLSL_TYPES) || (word.size() > 3 && word.substr(0, 3) == L"gl_"))) col = t.type;
                 else if (lang == LANG_HLSL && inSortedList(word, HLSL_KW)) col = t.keyword;
                 else if (lang == LANG_HLSL && (inSortedList(word, HLSL_TYPES) || (word.size() > 3 && word.substr(0, 3) == L"SV_"))) col = t.type;
+                else if (lang == LANG_CPP && (word.size() > 3 && (word.substr(0, 3) == L"GL_" || word.substr(0, 4) == L"KHR_" || word.substr(0, 4) == L"GLM_" || word.substr(0, 5) == L"GLFW_"))) col = t.preproc;
+                else if (lang == LANG_CPP && (word == L"GLboolean" || word == L"GLbyte" || word == L"GLubyte" || word == L"GLshort" || word == L"GLushort" ||
+                         word == L"GLint" || word == L"GLuint" || word == L"GLsizei" || word == L"GLenum" || word == L"GLfloat" || word == L"GLdouble" ||
+                         word == L"GLchar" || word == L"GLbitfield" || word == L"GLintptr" || word == L"GLsizeiptr" || word == L"GLuint64" || word == L"GLsync" ||
+                         word == L"GLFWwindow" || word == L"GLFWmonitor" || word == L"GLFWcursor" || word == L"GLFWimage" || word == L"GLFWvidmode" || word == L"GLFWgammaramp" ||
+                         word == L"GLADloadproc")) col = t.type;
                 else if (k < n && ln[k] == L'(') col = t.func;
             }
             emit(i, k, col);
@@ -7392,14 +8536,197 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
     }
 }
 
+static void drawConsoleLine(HDC dc, const wchar_t *s, int len, int col0, int x0, int y, const ThemeColors &t, bool muted, int clipRight, bool isTerm)
+{
+    if (len <= 0) return;
+    if (muted || len > 2000)
+    {
+        SetTextColor(dc, muted ? t.muted : t.text);
+        TextOutW(dc, x0, y, s, len);
+        return;
+    }
+    int x = x0, i = 0;
+    auto emit = [&](int a, int b, COLORREF col) {
+        if (b <= a || x > clipRight) return;
+        SIZE sz{};
+        GetTextExtentPoint32W(dc, s + a, b - a, &sz);
+        SetTextColor(dc, col);
+        TextOutW(dc, x, y, s + a, b - a);
+        x += sz.cx;
+    };
+    auto inLowerSorted = [](std::wstring_view a, const std::wstring_view *list, size_t cnt) -> bool {
+        if (a.size() > 32) return false;
+        wchar_t buf[32];
+        for (size_t k = 0; k < a.size(); k++) buf[k] = (wchar_t)towlower(a[k]);
+        return std::binary_search(list, list + cnt, std::wstring_view(buf, a.size()));
+    };
+    static constexpr std::wstring_view kConCmds[] = {
+        L"bash", L"cat", L"cd", L"clang", L"clear", L"cls", L"cmake", L"cmd", L"copy", L"cp", L"curl",
+        L"del", L"dir", L"echo", L"exit", L"find", L"g++", L"gcc", L"gh", L"git", L"grep", L"ls",
+        L"make", L"mkdir", L"move", L"mv", L"ninja", L"pwd", L"pwsh", L"py", L"python", L"rm", L"sh", L"type"
+    };
+    static constexpr std::wstring_view kConErrs[] = {
+        L"commandnotfoundexception", L"error", L"exception", L"failed", L"fatal", L"undefined"
+    };
+    static constexpr std::wstring_view kConWarns[] = {
+        L"note", L"skipped", L"warn", L"warning"
+    };
+    static constexpr std::wstring_view kConOks[] = {
+        L"done", L"ok", L"passed", L"succeeded", L"success"
+    };
+    bool expectCmd = false;
+    // Highlight shell prompt prefix at start of logical line
+    if (col0 == 0)
+    {
+        std::wstring_view sv(s, (size_t)len);
+        if (isTerm)
+        {
+            if (sv.size() >= 3 && sv[0] == L'P' && sv[1] == L'S' && sv[2] == L' ')
+            {
+                size_t gt = sv.find(L'>');
+                if (gt != std::wstring_view::npos && gt < 160)
+                { emit(0, 2, t.keyword); emit(2, (int)gt, t.type); emit((int)gt, (int)gt + 1, t.keyword); i = (int)gt + 1; expectCmd = true; }
+            }
+            else if (sv.size() >= 3 && iswalpha(sv[0]) && sv[1] == L':' && (sv[2] == L'\\' || sv[2] == L'/'))
+            {
+                size_t gt = sv.find(L'>');
+                if (gt != std::wstring_view::npos && gt < 160)
+                { emit(0, (int)gt, t.type); emit((int)gt, (int)gt + 1, t.keyword); i = (int)gt + 1; expectCmd = true; }
+            }
+            else if (sv.size() >= 2 && (sv[0] == L'$' || sv[0] == L'>' || sv[0] == L'#') && sv[1] == L' ')
+            { emit(0, 1, t.keyword); i = 1; expectCmd = true; }
+            else
+            {
+                size_t dPos = sv.find(L"$ ");
+                if (dPos != std::wstring_view::npos && dPos > 0 && dPos < 100)
+                {
+                    std::wstring_view pfx = sv.substr(0, dPos);
+                    size_t at = pfx.find(L'@');
+                    bool looksPrompt = (pfx[0] == L'[' || at != std::wstring_view::npos ||
+                                        pfx.find(L'~') != std::wstring_view::npos ||
+                                        pfx.find(L'/') != std::wstring_view::npos ||
+                                        pfx.find(L'\\') != std::wstring_view::npos ||
+                                        pfx.find(L' ') == std::wstring_view::npos);
+                    if (looksPrompt)
+                    {
+                        if (at != std::wstring_view::npos)
+                        { emit(0, (int)at, t.func); emit((int)at, (int)dPos, t.type); }
+                        else emit(0, (int)dPos, t.type);
+                        emit((int)dPos, (int)dPos + 1, t.keyword);
+                        i = (int)dPos + 1; expectCmd = true;
+                    }
+                }
+            }
+        }
+        else if (sv.size() >= 2 && sv[0] == L'[' && sv.find(L']') != std::wstring_view::npos)
+        {
+            size_t rb = sv.find(L']');
+            if (rb < 48) { emit(0, (int)rb + 1, t.preproc); i = (int)rb + 1; }
+        }
+        else if (sv.size() >= 3 && sv[0] == L'-' && sv[1] == L'-' && sv[2] == L' ')
+        {
+            emit(0, 2, t.op); i = 2;
+        }
+    }
+    while (i < len && x <= clipRight)
+    {
+        wchar_t c = s[i];
+        if (iswspace(c))
+        {
+            int k = i + 1; while (k < len && iswspace(s[k])) k++;
+            emit(i, k, t.text); i = k; continue;
+        }
+        if (isTerm && c == L'#' && (i == 0 || iswspace(s[i - 1]))) { emit(i, len, t.comment); return; }
+        if ((c == L'"' || c == L'`') || (c == L'\'' && (i == 0 || !iswalnum(s[i - 1]))))
+        {
+            int k = i + 1;
+            while (k < len && s[k] != c) { if (s[k] == L'\\' && k + 1 < len) k++; k++; }
+            if (k < len) k++;
+            emit(i, k, t.string); i = k; expectCmd = false; continue;
+        }
+        if (c == L'$' && i + 1 < len && (iswalpha(s[i + 1]) || s[i + 1] == L'_' || s[i + 1] == L'{'))
+        {
+            int k = i + 1;
+            if (s[k] == L'{') { while (k < len && s[k] != L'}') k++; if (k < len) k++; }
+            else { while (k < len && (iswalnum(s[k]) || s[k] == L'_' || s[k] == L':')) k++; }
+            emit(i, k, t.type); i = k; expectCmd = false; continue;
+        }
+        if (c == L'%' && i + 1 < len && (iswalpha(s[i + 1]) || s[i + 1] == L'_'))
+        {
+            int k = i + 1;
+            while (k < len && s[k] != L'%' && !iswspace(s[k])) k++;
+            if (k < len && s[k] == L'%') { k++; emit(i, k, t.type); i = k; expectCmd = false; continue; }
+        }
+        if (c == L'-' && i + 1 < len && (iswalpha(s[i + 1]) || s[i + 1] == L'-') && (i == 0 || iswspace(s[i - 1])))
+        {
+            int k = i + 1;
+            while (k < len && !iswspace(s[k]) && s[k] != L'=' && s[k] != L':') k++;
+            emit(i, k, t.preproc); i = k; expectCmd = false; continue;
+        }
+        // Windows / Unix paths + compiler file:line:col diagnostics
+        bool unixPathLead = (c == L'/' && i + 1 < len && (iswalnum(s[i + 1]) || s[i + 1] == L'.') &&
+                             (i == 0 || iswspace(s[i - 1]) || wcschr(L"(:='\"", s[i - 1]) != NULL));
+        if ((i + 2 < len && iswalpha(c) && s[i + 1] == L':' && (s[i + 2] == L'\\' || s[i + 2] == L'/')) ||
+            (c == L'.' && i + 1 < len && (s[i + 1] == L'/' || s[i + 1] == L'\\' || (s[i + 1] == L'.' && i + 2 < len && (s[i + 2] == L'/' || s[i + 2] == L'\\')))) ||
+            unixPathLead)
+        {
+            int k = i + 1;
+            while (k < len && !iswspace(s[k]) && s[k] != L'"' && s[k] != L'\'' && s[k] != L',' && s[k] != L';' && s[k] != L')' && s[k] != L']') k++;
+            int endScan = (k > i + 1 && s[k - 1] == L':') ? (k - 1) : k;
+            int numStart = endScan;
+            int p = endScan;
+            while (p > i + 2)
+            {
+                int q = p;
+                while (q > i && iswdigit(s[q - 1])) q--;
+                if (q < p && q > i && s[q - 1] == L':') { numStart = q - 1; p = q - 1; }
+                else break;
+            }
+            emit(i, numStart, t.type);
+            if (numStart < endScan) emit(numStart, endScan, t.number);
+            if (endScan < k) emit(endScan, k, t.op);
+            i = k; expectCmd = false; continue;
+        }
+        if (iswdigit(c) && (i == 0 || !isIdentChW(s[i - 1])))
+        {
+            int k = i + 1;
+            while (k < len && (iswalnum(s[k]) || s[k] == L'.')) k++;
+            emit(i, k, t.number); i = k; expectCmd = false; continue;
+        }
+        if (iswalpha(c) || c == L'_')
+        {
+            int k = i + 1;
+            while (k < len && (iswalnum(s[k]) || s[k] == L'_' || s[k] == L'+' || s[k] == L'-')) k++;
+            std::wstring_view w(s + i, (size_t)(k - i));
+            COLORREF col = t.text;
+            if (inLowerSorted(w, kConErrs, std::size(kConErrs))) col = t.keyword;
+            else if (inLowerSorted(w, kConWarns, std::size(kConWarns))) col = t.preproc;
+            else if (inLowerSorted(w, kConOks, std::size(kConOks))) col = t.string;
+            else if (expectCmd || inLowerSorted(w, kConCmds, std::size(kConCmds))) col = t.func;
+            else if (k < len && s[k] == L':') col = t.type;
+            emit(i, k, col); i = k; expectCmd = false; continue;
+        }
+        emit(i, i + 1, wcschr(L"|&;><=+-*/:.,()[]{}", c) ? t.op : t.text);
+        if (c == L'|' || c == L';' || (c == L'&' && i > 0 && s[i - 1] == L'&')) expectCmd = true;
+        i++;
+    }
+}
 static void ensureEdCache(HDC ref, int cw, int ch)
 {
     if (gEdCacheDC && cw == gEdCacheW && ch == gEdCacheH) return;
     if (gEdCacheDC) { DeleteDC(gEdCacheDC); gEdCacheDC = NULL; } // release selection before deleting the bitmap
     if (gEdCacheBmp) { DeleteObject(gEdCacheBmp); gEdCacheBmp = NULL; }
     gEdCacheDC = CreateCompatibleDC(ref);
-    gEdCacheBmp = CreateCompatibleBitmap(ref, cw, ch);
-    if (!gEdCacheDC || !gEdCacheBmp)
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = cw;
+    bi.bmiHeader.biHeight = -ch; // top-down DIB matching gBackDC (eliminates DDB<->DIB stalls!)
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void *bits = NULL;
+    gEdCacheBmp = CreateDIBSection(ref, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!gEdCacheDC || !gEdCacheBmp || !bits)
     {
         if (gEdCacheDC) { DeleteDC(gEdCacheDC); gEdCacheDC = NULL; }
         if (gEdCacheBmp) { DeleteObject(gEdCacheBmp); gEdCacheBmp = NULL; }
@@ -7417,6 +8744,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
 {
     if (w <= 0 || h <= 0) return;
     ensureBackbuffer(hdc, w, h);
+    if (!gBackDC || !gBackBits) return;
     HDC dc = gBackDC;
     const ThemeColors &t = TH();
     // Idle caret animation for text inputs: restore the tiny saved background rect, redraw only
@@ -7634,34 +8962,8 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         }
         else
         {
-            // Cached per-line block-comment state: O(1) per frame after first pass!
-            if (usesCBlockComments(ed.lang) && (!ed.blockCacheValid || ed.blockAt.size() != ed.lines.size()))
-            {
-                ed.blockAt.resize(ed.lines.size());
-                bool ib = false;
-                for (size_t r = 0; r < ed.lines.size(); r++)
-                {
-                    ed.blockAt[r] = ib ? 1 : 0;
-                    const std::wstring &ln = ed.lines[r];
-                    if (ln.size() > 4000) continue;
-                    wchar_t inStr = 0;
-                    for (size_t i = 0; i < ln.size(); i++)
-                    {
-                        if (inStr)
-                        {
-                            if (ln[i] == L'\\' && i + 1 < ln.size()) { i++; continue; }
-                            if (ln[i] == inStr) inStr = 0;
-                            continue;
-                        }
-                        if (!ib && (ln[i] == L'"' || ln[i] == L'\'')) { inStr = ln[i]; continue; }
-                        if (i + 1 >= ln.size()) break;
-                        if (ed.lang != LANG_CSS && !ib && ln[i] == L'/' && ln[i + 1] == L'/') break;
-                        if (!ib && ln[i] == L'/' && ln[i + 1] == L'*') { ib = true; i++; }
-                        else if (ib && ln[i] == L'*' && ln[i + 1] == L'/') { ib = false; i++; }
-                    }
-                }
-                ed.blockCacheValid = true;
-            }
+            // Cached per-line block-comment & raw-string state: O(1) per frame after first pass!
+            if (usesCBlockComments(ed.lang)) ensureLexCache();
 
             Pos selA, selB;
             bool sel = hasSel();
@@ -7776,8 +9078,9 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 }
                 else if (usesCBlockComments(ed.lang))
                 {
-                    bool inBlock = (r < (int)ed.blockAt.size()) && (ed.blockAt[r] != 0);
-                    drawHighlightedLine(dc, ln, drawX0, textY, edT, inBlock, codeX, rowRight, ed.lang);
+                    LineLexState rst = (r < (int)ed.lexAt.size()) ? ed.lexAt[r] : LineLexState{};
+                    bool inBlock = (rst.inBlock != 0);
+                    drawHighlightedLine(dc, ln, drawX0, textY, edT, inBlock, codeX, rowRight, ed.lang, &rst, r, rowTop);
                 }
                 else
                 {
@@ -7877,6 +9180,20 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         }
     }
 
+    // Editor-only scroll fast path: skip Topbar, Explorer, Secondary & their noise passes!
+    if (dirtyRc && !gPickOpen && !gSettingsOpen && !gShortcutsOpen && !gQuickOpen && !gModal.active &&
+        gMenuOpen < 0 && gCtxOpen == 0 && !gFindOpen && !gGotoOpen && !ed.acOpen &&
+        !gExpDockActive && !gSecDockActive && !(hasDocPreview() && gPrevToggleAlpha > 0.02f) &&
+        !(ed.flcType != 0 && !ed.isBinary) &&
+        dirtyRc->right > dirtyRc->left && dirtyRc->bottom > dirtyRc->top &&
+        dirtyRc->left >= ecX && dirtyRc->top >= ecY &&
+        dirtyRc->right <= ecX + ecW && dirtyRc->bottom <= ecY + ecH)
+    {
+        int rx = dirtyRc->left, ry = dirtyRc->top, rw = dirtyRc->right - rx, rh = dirtyRc->bottom - ry;
+        BitBlt(hdc, rx, ry, rw, rh, dc, rx, ry, SRCCOPY);
+        return;
+    }
+
     // Hover-only top-right Code | Preview pill for Markdown (.md) and SVG (.svg)
     if (hasDocPreview())
     {
@@ -7924,11 +9241,11 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     }
 
     // Autocomplete / snippets popup (drawn right inside the same canvas!)
-    if (ed.acOpen && !ed.acList.empty())
+    if (ed.acOpen && !ed.acList.empty() && gSecFocus == 0 && !gExpFocus)
     {
         int show = std::min(8, (int)ed.acList.size());
         int rowH = dpx(24);
-        int pw = dpx(280), ph = show * rowH + dpx(4);
+        int pw = std::min(dpx(380), std::max(dpx(220), (int)(er.right - er.left - dpx(20)))), ph = show * rowH + dpx(4);
         int cvr2 = findVisRow(ed.cur);
         int px = codeX + (ed.cur.col - gVisRows[cvr2].col0) * gCharW - (int)lround(ed.scrollX);
         int py = er.top + (cvr2 + 1) * gLineH - (int)lround(ed.scrollY) + dpx(2);
@@ -8006,14 +9323,14 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
 
         SelectObject(dc, gFontUI);
         SetTextColor(dc, t.muted);
-        int bw = dpx(24), bh = dpx(22), by = (gExpHeadRect.top + gExpHeadRect.bottom - bh) / 2;
+        int bsz = dpx(24), step = dpx(26), by = (gExpHeadRect.top + gExpHeadRect.bottom - bsz) / 2;
         for (int b = 0; b < 3; b++)
         {
-            int bx = gExpHeadRect.right - dpx(8) - (3 - b) * bw;
-            gExpBtns[b] = {bx, by, bx + bw - dpx(2), by + bh};
+            int bx = gExpHeadRect.right - dpx(8) - (3 - b) * step + dpx(2);
+            gExpBtns[b] = {bx, by, bx + bsz, by + bsz};
             bool hi = (gExpBtnHover == b || (b == 2 && gExpPromptMode == 4));
             COLORREF bgCol = hi ? t.lineHl : t.bgWindow;
-            if (hi) roundFill(dc, gExpBtns[b], dpx(4), t.lineHl);
+            if (hi) roundFill(dc, gExpBtns[b], dpx(5), t.lineHl);
             {
                 COLORREF ic = hi ? t.accent : t.muted;
                 int cx = (gExpBtns[b].left + gExpBtns[b].right) / 2;
@@ -8022,33 +9339,33 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 HPEN hp = (lw > 1) ? CreatePen(PS_SOLID, lw, ic) : NULL;
                 if (!hp) SetDCPenColor(dc, ic);
                 HGDIOBJ oPen = SelectObject(dc, hp ? (HGDIOBJ)hp : GetStockObject(DC_PEN));
-                if (b == 0) // New File: crisp pixel-snapped document + badge plus
+                if (b == 0) // New File: crisp pixel-snapped document + badge plus centered in 24x24
                 {
-                    int l = cx - dpx(6), r = cx + dpx(4), tp = cy - dpx(7), bt = cy + dpx(6), f = dpx(4);
+                    int l = cx - dpx(5), r = cx + dpx(3), tp = cy - dpx(6), bt = cy + dpx(5), f = dpx(3);
                     MoveToEx(dc, l, tp, NULL); LineTo(dc, r - f, tp);
                     LineTo(dc, r, tp + f); LineTo(dc, r, bt);
                     LineTo(dc, l, bt); LineTo(dc, l, tp);
                     MoveToEx(dc, r - f, tp, NULL); LineTo(dc, r - f, tp + f); LineTo(dc, r, tp + f);
-                    int px = r + dpx(1), py = bt - dpx(1), a = dpx(3);
+                    int px = cx + dpx(4), py = cy + dpx(4), a = dpx(2);
                     fillRectFast(dc, {px - a - 1, py - a - 1, px + a + 2, py + a + 2}, bgCol);
                     MoveToEx(dc, px - a, py, NULL); LineTo(dc, px + a + 1, py);
                     MoveToEx(dc, px, py - a, NULL); LineTo(dc, px, py + a + 1);
                 }
-                else if (b == 1) // New Folder: crisp pixel-snapped tabbed folder + badge plus
+                else if (b == 1) // New Folder: crisp pixel-snapped tabbed folder + badge plus centered in 24x24
                 {
-                    int l = cx - dpx(7), r = cx + dpx(6), tp = cy - dpx(5), bt = cy + dpx(6);
-                    int t1 = l + dpx(5), t2 = l + dpx(7), mid = tp + dpx(2);
+                    int l = cx - dpx(6), r = cx + dpx(5), tp = cy - dpx(5), bt = cy + dpx(5);
+                    int t1 = l + dpx(4), t2 = l + dpx(6), mid = tp + dpx(2);
                     MoveToEx(dc, l, tp, NULL); LineTo(dc, t1, tp);
                     LineTo(dc, t2, mid); LineTo(dc, r, mid);
                     LineTo(dc, r, bt); LineTo(dc, l, bt); LineTo(dc, l, tp);
-                    int px = r - dpx(1), py = bt - dpx(1), a = dpx(3);
+                    int px = cx + dpx(4), py = cy + dpx(4), a = dpx(2);
                     fillRectFast(dc, {px - a - 1, py - a - 1, px + a + 2, py + a + 2}, bgCol);
                     MoveToEx(dc, px - a, py, NULL); LineTo(dc, px + a + 1, py);
                     MoveToEx(dc, px, py - a, NULL); LineTo(dc, px, py + a + 1);
                 }
-                else // Find Files: crisp pixel-snapped magnifying glass (matching New File / New Folder sharpness)
+                else // Find Files: crisp pixel-snapped magnifying glass centered in 24x24
                 {
-                    int ocx = cx - dpx(2), ocy = cy - dpx(2), r = std::max(3, dpx(4));
+                    int ocx = cx - dpx(1), ocy = cy - dpx(1), r = std::max(3, dpx(4));
                     HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
                     Ellipse(dc, ocx - r, ocy - r, ocx + r + 1, ocy + r + 1);
                     SelectObject(dc, ob);
@@ -8182,7 +9499,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 int ry = y0 + i * rowH - expOffY;
                 int ix = gExpRect.left + dpx(12) + en.depth * dpx(14);
                 int cy = ry + rowH / 2;
-                int isz = dpx(15);
+                int isz = dpx(16);
                 if (dr.isGhost)
                 {
                     COLORREF gTxt = mixRgb(t.bgWindow, gExpPromptBuf.empty() ? t.muted : t.accent, 0.20f + 0.80f * ghostPulse);
@@ -8264,9 +9581,11 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
 
         SelectObject(dc, gFontUI);
         static const wchar_t *tabs[2] = {L"OUTPUT", L"TERMINAL"};
+        static const int tabOrder[2] = {1, 0}; // visual order: TERMINAL first, OUTPUT second
         int tx = gSecHeadRect.left + dpx(12);
-        for (int ti = 0; ti < 2; ti++)
+        for (int tk = 0; tk < 2; tk++)
         {
+            int ti = tabOrder[tk];
             SIZE sz{}; GetTextExtentPoint32W(dc, tabs[ti], (int)wcslen(tabs[ti]), &sz);
             gSecTabRc[ti] = {tx, gSecHeadRect.top, tx + sz.cx + dpx(12), gSecHeadRect.bottom};
             bool act = (gSecTab == ti);
@@ -8285,7 +9604,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             }
             tx = gSecTabRc[ti].right + dpx(6);
         }
-        int cs = dpx(22);
+        int cs = dpx(24);
         gSecCloseRc = {gSecHeadRect.right - dpx(8) - cs, (gSecHeadRect.top + gSecHeadRect.bottom - cs) / 2,
                        gSecHeadRect.right - dpx(8), (gSecHeadRect.top + gSecHeadRect.bottom + cs) / 2};
         gSecShellRc = {};
@@ -8297,15 +9616,20 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         if (gSecTab == 1)
         {
             TermTab &tb = curTerm();
-            if (tb.shellLabel == L"Shell" || gTermShells.empty())
-                resolveShellFor(tb.shellId.empty() ? gSet.termShell : tb.shellId, tb.shellLabel);
+            if (tb.shellLabel == L"Shell" && !gTermShells.empty())
+            {
+                std::wstring want = tb.shellId.empty() ? gSet.termShell : tb.shellId;
+                tb.shellLabel = gTermShells[0].label;
+                for (const auto &s : gTermShells)
+                    if (!want.empty() && _wcsicmp(s.id.c_str(), want.c_str()) == 0) { tb.shellLabel = s.label; break; }
+            }
             // Right-aligned controls on header strip: [Shell ▾] [+] [×] (keeps OUTPUT | TERMINAL unmistakable!)
             int rxEnd = gSecCloseRc.left - dpx(6);
             if ((int)gTermTabs.size() < kMaxTermTabs)
             {
-                int addSz = dpx(22);
+                int addSz = dpx(24);
                 int ay0 = (gSecHeadRect.top + gSecHeadRect.bottom - addSz) / 2;
-                if (rxEnd - addSz > gSecTabRc[1].right + dpx(8))
+                if (rxEnd - addSz > gSecTabRc[0].right + dpx(8))
                 {
                     gTermAddRc = {rxEnd - addSz, ay0, rxEnd, ay0 + addSz};
                     if (gSecHover == 4) roundFill(dc, gTermAddRc, dpx(5), t.lineHl, t.border);
@@ -8321,10 +9645,10 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             }
             std::wstring slbl = tb.shellLabel + L"  \u25BE";
             SIZE ssz{}; GetTextExtentPoint32W(dc, slbl.c_str(), (int)slbl.size(), &ssz);
-            int sw2 = ssz.cx + dpx(16), sh2 = dpx(22);
+            int sw2 = ssz.cx + dpx(20), sh2 = dpx(24);
             int sx1 = rxEnd, sx0 = sx1 - sw2;
             int sy0 = (gSecHeadRect.top + gSecHeadRect.bottom - sh2) / 2;
-            if (sx0 > gSecTabRc[1].right + dpx(8))
+            if (sx0 > gSecTabRc[0].right + dpx(8))
             {
                 gSecShellRc = {sx0, sy0, sx1, sy0 + sh2};
                 roundFill(dc, gSecShellRc, dpx(5), gSecHover == 3 ? t.lineHl : t.bgEditor, t.border);
@@ -8351,7 +9675,13 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                     {
                         if (rY + rRowH > gTermRailRc.bottom - dpx(2)) break;
                         auto &tab = *gTermTabs[ti];
-                        if (tab.shellLabel == L"Shell") resolveShellFor(tab.shellId.empty() ? gSet.termShell : tab.shellId, tab.shellLabel);
+                        if (tab.shellLabel == L"Shell" && !gTermShells.empty())
+                        {
+                            std::wstring want = tab.shellId.empty() ? gSet.termShell : tab.shellId;
+                            tab.shellLabel = gTermShells[0].label;
+                            for (const auto &s : gTermShells)
+                                if (!want.empty() && _wcsicmp(s.id.c_str(), want.c_str()) == 0) { tab.shellLabel = s.label; break; }
+                        }
                         RECT rr{gTermRailRc.left + 1, rY, gTermRailRc.right, rY + rRowH};
                         gTermTabRc[ti] = rr;
                         bool act = (ti == gTermIdx);
@@ -8365,7 +9695,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                         DrawTextW(dc, rlbl.c_str(), -1, &tr2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                         if (showX)
                         {
-                            int xs = dpx(16);
+                            int xs = dpx(18);
                             gTermTabCloseRc[ti] = {rr.right - dpx(4) - xs, rr.top + (rRowH - xs) / 2, rr.right - dpx(4), rr.top + (rRowH + xs) / 2};
                             SetDCPenColor(dc, gSecHover == 20 + ti ? t.accent : (act ? selTextCol() : t.muted));
                             HGDIOBJ ox = SelectObject(dc, GetStockObject(DC_PEN));
@@ -8401,7 +9731,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         TermTab *actTb = (gSecTab == 1) ? &curTerm() : NULL;
         auto &lines = actTb ? actTb->lines : gOutLines;
         std::wstring &inp = actTb ? actTb->input : gOutInput;
-        int &sc = actTb ? actTb->scroll : gOutScroll;
+        double &sc = actTb ? actTb->scroll : gOutScroll;
         double &scAnim = actTb ? actTb->scrollAnim : gOutScrollAnim;
         bool &autoSc = actTb ? actTb->autoScroll : gOutAutoScroll;
         ConsoleSel &sel = actTb ? actTb->sel : gOutSel;
@@ -8411,70 +9741,111 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         bool focused = (gSecFocus == (gSecTab == 1 ? 2 : 1)) && (GetFocus() == hMain);
         int totalLogical = (int)lines.size() + (appendNew ? 1 : 0);
         SelectObject(dc, gFontCode);
-        SIZE sw{};
-        GetTextExtentPoint32W(dc, L"MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM", 64, &sw);
-        double adv = (sw.cx > 8) ? (sw.cx / 64.0) : (double)std::max(1, gCharW);
+        static int sAdvFontPt = -1, sAdvDpi = -1;
+        static double sAdvVal = 8.0;
+        if (sAdvFontPt != gFontPt || sAdvDpi != gDpi)
+        {
+            SIZE sw{};
+            GetTextExtentPoint32W(dc, L"MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM", 64, &sw);
+            sAdvVal = (sw.cx > 8) ? (sw.cx / 64.0) : (double)std::max(1, gCharW);
+            sAdvFontPt = gFontPt; sAdvDpi = gDpi;
+        }
+        double adv = sAdvVal;
         int wrapCols = std::max(8, (int)((bodyRight - bodyLeft - dpx(2)) / adv));
-        struct ConsoleRow { const std::wstring *s; int col0, len; bool muted; int srcIdx; };
+        struct ConsoleRow { int srcIdx, col0, len; bool muted, isInp; };
         static std::vector<ConsoleRow> rows;
-        rows.clear();
+        static uint64_t sRowVer = 0, sRowTermGen = 0;
+        static size_t sRowLines = 0; static int sRowTab = -1, sRowCols = -1, sRowInpRow = -1, sRowInpStart = -1;
+        static bool sRowWrap = true, sRowShowInp = false; static std::wstring sRowInp;
+        uint64_t actGen = actTb ? actTb->gen : 0;
+        bool fullWrap = (sRowVer != gSecVer || sRowLines != lines.size() || sRowTab != gSecTab || sRowTermGen != actGen ||
+                         sRowCols != wrapCols || sRowWrap != gSet.wordWrap || sRowShowInp != showInp ||
+                         (gSecRowMap.empty() && totalLogical > 0));
+        bool inpOnly = (!fullWrap && sRowInp != inp);
         auto isMutedLine = [](const std::wstring &s) {
             return s.rfind(L"[exit ", 0) == 0 || s.rfind(L"[compile failed", 0) == 0;
         };
-        auto addWrapped = [&](const std::wstring &ln, bool muted, int srcIdx) {
+        auto addWrapped = [&](const std::wstring &ln, bool muted, int srcIdx, bool isInp) {
             int n = (int)ln.size();
             if (!gSet.wordWrap || n <= wrapCols || n > 20000)
-            {
-                rows.push_back({&ln, 0, n, muted, srcIdx});
-                return;
-            }
+            { rows.push_back({srcIdx, 0, n, muted, isInp}); return; }
             int c0 = 0;
             while (c0 < n)
             {
                 int rem = n - c0;
-                if (rem <= wrapCols) { rows.push_back({&ln, c0, rem, muted, srcIdx}); break; }
+                if (rem <= wrapCols) { rows.push_back({srcIdx, c0, rem, muted, isInp}); break; }
                 int cut = c0 + wrapCols;
                 int sp = cut;
                 while (sp > c0 + wrapCols / 2 && ln[sp] != L' ' && ln[sp] != L'\t') sp--;
                 if (ln[sp] == L' ' || ln[sp] == L'\t') cut = sp + 1;
                 if (cut < n && cut > c0 + 1 && isLowSurrogate(ln[cut]) && isHighSurrogate(ln[cut - 1])) cut--;
-                rows.push_back({&ln, c0, cut - c0, muted, srcIdx});
+                rows.push_back({srcIdx, c0, cut - c0, muted, isInp});
                 c0 = cut;
             }
         };
-        gSecInpCopy.clear();
-        gSecPromptLen = 0; gSecInpSrcIdx = -1;
-        int inpRowLast = -1;
-        for (int li = 0; li < totalLogical; li++)
+        int inpRowLast = sRowInpRow;
+        if (fullWrap)
         {
-            const std::wstring *pLn = (li < (int)lines.size()) ? &lines[li] : NULL;
-            if (showInp && li == totalLogical - 1)
+            sRowVer = gSecVer; sRowLines = lines.size(); sRowTab = gSecTab; sRowTermGen = actGen; sRowCols = wrapCols;
+            sRowWrap = gSet.wordWrap; sRowShowInp = showInp; sRowInp = inp;
+            rows.clear();
+            gSecInpCopy.clear();
+            gSecPromptLen = 0; gSecInpSrcIdx = -1;
+            sRowInpStart = -1;
+            inpRowLast = -1;
+            for (int li = 0; li < totalLogical; li++)
             {
-                gSecInpCopy.clear();
-                if (!appendNew && pLn) { gSecInpCopy += *pLn; gSecPromptLen = (int)pLn->size(); }
-                gSecInpCopy += inp;
-                gSecInpSrcIdx = li;
-                addWrapped(gSecInpCopy, pLn && isMutedLine(*pLn), li);
-                inpRowLast = (int)rows.size() - 1;
+                const std::wstring *pLn = (li < (int)lines.size()) ? &lines[li] : NULL;
+                if (showInp && li == totalLogical - 1)
+                {
+                    sRowInpStart = (int)rows.size();
+                    gSecInpCopy.clear();
+                    if (!appendNew && pLn) { gSecInpCopy += *pLn; gSecPromptLen = (int)pLn->size(); }
+                    gSecInpCopy += inp;
+                    gSecInpSrcIdx = li;
+                    addWrapped(gSecInpCopy, pLn && isMutedLine(*pLn), li, true);
+                    inpRowLast = (int)rows.size() - 1;
+                }
+                else if (pLn)
+                    addWrapped(*pLn, isMutedLine(*pLn), li, false);
             }
-            else if (pLn)
-            {
-                addWrapped(*pLn, isMutedLine(*pLn), li);
-            }
+            sRowInpRow = inpRowLast;
+            gSecRowMap.resize(rows.size());
+            for (size_t ri = 0; ri < rows.size(); ri++)
+                gSecRowMap[ri] = {rows[ri].srcIdx, rows[ri].col0, rows[ri].len};
+        }
+        else if (inpOnly && showInp && sRowInpStart >= 0 && sRowInpStart <= (int)rows.size())
+        {
+            sRowInp = inp;
+            int li = totalLogical - 1;
+            const std::wstring *pLn = (!appendNew && li >= 0 && li < (int)lines.size()) ? &lines[li] : NULL;
+            rows.resize((size_t)sRowInpStart);
+            gSecInpCopy.clear();
+            if (pLn) { gSecInpCopy += *pLn; gSecPromptLen = (int)pLn->size(); }
+            else gSecPromptLen = 0;
+            gSecInpCopy += inp;
+            gSecInpSrcIdx = li;
+            addWrapped(gSecInpCopy, pLn && isMutedLine(*pLn), li, true);
+            inpRowLast = (int)rows.size() - 1;
+            sRowInpRow = inpRowLast;
+            gSecRowMap.resize(rows.size());
+            for (size_t ri = (size_t)sRowInpStart; ri < rows.size(); ri++)
+                gSecRowMap[ri] = {rows[ri].srcIdx, rows[ri].col0, rows[ri].len};
         }
         int totalRows = (int)rows.size();
         int maxS = std::max(0, totalRows - vis);
-        if (autoSc) { sc = maxS; autoSc = false; }
-        sc = std::max(0, std::min(maxS, sc));
-        if (scAnim > maxS) scAnim = maxS;
-        if (scAnim < 0.0) scAnim = 0.0;
+        if (autoSc)
+        {
+            sc = (double)maxS;
+            if ((double)maxS - scAnim > vis) scAnim = (double)maxS;
+            autoSc = false;
+        }
+        sc = std::clamp(sc, 0.0, (double)maxS);
+        scAnim = std::clamp(scAnim, 0.0, (double)maxS);
         int secBase = (int)floor(scAnim);
         int secOffY = (int)lround((scAnim - secBase) * lh);
-        gSecRowMap.resize(rows.size());
-        for (size_t ri = 0; ri < rows.size(); ri++)
-            gSecRowMap[ri] = {rows[ri].srcIdx, rows[ri].col0, rows[ri].len};
         gSecBodyTop = bodyTop; gSecBodyBot = bodyBot; gSecBodyLeft = bodyLeft; gSecBodyRight = bodyRight;
-        gSecLineH = lh; gSecScrollDrawn = secBase; gSecAdv = adv;
+        gSecLineH = lh; gSecScrollDrawn = secBase; gSecOffY = secOffY; gSecAdv = adv;
         bool hasCSel = sel.active && !(sel.anc == sel.cur);
         ConsolePos sa = sel.anc, sb = sel.cur;
         if (sb < sa) std::swap(sa, sb);
@@ -8501,15 +9872,18 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 }
             }
             if (row.len <= 0) continue;
-            SetTextColor(dc, row.muted ? t.muted : t.text);
-            TextOutW(dc, bodyLeft, ry, row.s->data() + row.col0, row.len);
+            if (!row.isInp && (row.srcIdx < 0 || row.srcIdx >= (int)lines.size())) continue;
+            const std::wstring *rs = row.isInp ? &gSecInpCopy : &lines[row.srcIdx];
+            if (row.col0 >= (int)rs->size()) continue;
+            int rlen = std::min(row.len, (int)rs->size() - row.col0);
+            drawConsoleLine(dc, rs->data() + row.col0, rlen, row.col0, bodyLeft, ry, t, row.muted, bodyRight, gSecTab == 1);
         }
         SelectClipRgn(dc, NULL);
         if (focused && showInp && inpRowLast >= secBase && inpRowLast <= secBase + vis + 1 && !rows.empty())
         {
             const auto &cr = rows[inpRowLast];
             float cx = (float)(bodyLeft + ((int)gSecInpCopy.size() - cr.col0) * adv);
-            float cy = (float)(bodyTop + (inpRowLast - secBase) * lh - secOffY + (lh - gCaretH) / 2);
+            float cy = (float)(bodyTop + (inpRowLast - secBase) * lh - secOffY + (lh - gCaretH) / 2 + dpx(1));
             RECT clip{bodyLeft, bodyTop, bodyRight, bodyBot};
             drawInputCaret(dc, gSecTab == 1 ? 7 : 6, cx, cy, (float)gCaretW, (float)gCaretH, t.text, clip);
         }
@@ -8531,7 +9905,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             dg.FillRectangle(&df, (float)pr.left, (float)pr.top, (float)(pr.right - pr.left), (float)(pr.bottom - pr.top));
             dg.DrawRectangle(&dp, (float)pr.left + 1.0f, (float)pr.top + 1.0f, (float)(pr.right - pr.left) - 2.0f, (float)(pr.bottom - pr.top) - 2.0f);
         }
-        applyNoiseRect({gSecRect.left, gSecHeadRect.bottom, gSecRect.right, gSecRect.bottom}, 0);
+        applyNoiseRect({gSecRect.left, gSecHeadRect.bottom, gSecRect.right, gSecRect.bottom}, 0, (int)lround(scAnim * lh));
     }
 
     // Built-in rounded Keyboard Shortcuts modal (Ctrl+K) — dynamically shows active keymap
@@ -8858,7 +10232,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         RECT tr{0, 0, w, th};
         fillRectFast(dc, tr, t.bgWindow);
 
-        // Shared smooth sliding pills: top-left (File/Edit/View) & top-right (Run/Settings/Min/Max/Close)
+        // Shared smooth sliding pill strictly for top-left (File/Edit/View)
         auto drawSlide = [&](const SlideBox &sb) {
             if (sb.a <= 0.01f || sb.w <= 1.0f) return;
             Graphics sg(dc); sg.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -8874,7 +10248,26 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 sg.FillRectangle(&br, sb.x, sb.y, sb.w, sb.h);
         };
         drawSlide(gTopLSlide);
-        drawSlide(gTopRSlide);
+        // Stationary per-button hover fades for top-right controls (zero horizontal jitter!)
+        auto drawTopRBtnBg = [&](int idx, float rad) {
+            float a = (idx == 3 && gSettingsOpen) ? 1.0f : gTopRAlpha[idx];
+            if (a <= 0.01f) return;
+            const RECT &rc = gTopBtns[idx];
+            Graphics sg(dc); sg.SetSmoothingMode(SmoothingModeAntiAlias);
+            BYTE al = (BYTE)std::min(255, (int)lroundf(a * 255.0f));
+            SolidBrush br(Color(al, GetRValue(t.lineHl), GetGValue(t.lineHl), GetBValue(t.lineHl)));
+            if (rad > 0.5f)
+            {
+                GraphicsPath gp;
+                addRoundRectPath(gp, (float)rc.left, (float)rc.top, (float)(rc.right - rc.left), (float)(rc.bottom - rc.top), rad);
+                sg.FillPath(&br, &gp);
+            }
+            else
+                sg.FillRectangle(&br, (int)rc.left, (int)rc.top, (int)(rc.right - rc.left), (int)(rc.bottom - rc.top));
+        };
+        for (int i = 0; i < 3; i++) drawTopRBtnBg(i, 0.0f);
+        drawTopRBtnBg(3, (float)dpx(5));
+        drawTopRBtnBg(4, (float)dpx(5));
 
         // Menu buttons: File / Edit / View (clean left edge, no C badge)
         SelectObject(dc, gFontUI);
@@ -8970,11 +10363,11 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         {
             struct MItem { const wchar_t *label, *key; };
             const KeymapDef &km = KM();
-            const MItem fItems[] = {{L"New", L"Ctrl+N"}, {L"New Session", L""}, {L"Open File", L"Ctrl+O"}, {L"Open Folder", L"Ctrl+Shift+O"}, {L"Quick Switch", km.quickOpen.label}, {L"Save", L"Ctrl+S"}, {L"Settings...", km.settings.label}, {L"Exit", L""}};
+            const MItem fItems[] = {{L"New", L"Ctrl+N"}, {L"New Session", L""}, {L"Open File", L"Ctrl+O"}, {L"Open Folder", L"Ctrl+Shift+O"}, {L"Quick Switch", km.quickOpen.label}, {L"Save", L"Ctrl+S"}, {L"Setup OpenGL...", L""}, {L"Sync CMakeLists.txt", L""}, {L"Settings...", km.settings.label}, {L"Exit", L""}};
             const MItem eItems[] = {{L"Undo", L"Ctrl+Z"}, {L"Redo", L"Ctrl+Y"}, {L"Find", km.find.label}, {L"Replace", km.replace.label}, {L"Go to Line", km.gotoLine.label}, {L"Comment", km.comment.label}};
             const MItem vItems[] = {{L"Explorer", km.explorer.label}, {L"Secondary Panel", km.panel.label}, {L"Run", km.run.label}, {L"Shortcuts", L"Ctrl+K"}, {L"Cycle Theme", L"Ctrl+T"}, {L"Zoom In", L"Ctrl++"}, {L"Zoom Out", L"Ctrl+-"}, {L"Reset Zoom", L"Ctrl+0"}};
             const MItem *items = (gMenuOpen == 0) ? fItems : (gMenuOpen == 1 ? eItems : vItems);
-            int cnt = (gMenuOpen == 1) ? 6 : 8;
+            int cnt = (gMenuOpen == 0) ? 10 : (gMenuOpen == 1 ? 6 : 8);
             int mx = gTopBtns[5 + gMenuOpen].left, my = th + dpx(2);
             int mw = dpx(268), rh = dpx(28), mh = cnt * rh + dpx(8);
             RECT mr{mx, my, mx + mw, my + mh};
@@ -9213,7 +10606,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 RECT rr{gPickListRc.left + dpx(4), ry, gPickListRc.right - dpx(10), ry + rowH};
                 if (idx == gPickSel || idx == gPickHover)
                     roundFill(dc, rr, dpx(4), idx == gPickSel ? t.selBg : t.lineHl);
-                int isz = dpx(15);
+                int isz = dpx(16);
                 drawFileIcon(dc, en.name, en.dir, false, rr.left + dpx(8), ry + (rowH - isz) / 2, isz, t, idx == gPickSel, &pickG);
                 SetTextColor(dc, idx == gPickSel ? selTextCol() : (en.dir ? t.accent : t.text));
                 RECT tr{rr.left + dpx(8) + isz + dpx(8), ry, rr.right - dpx(8), ry + rowH};
@@ -9283,7 +10676,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 if (dty) leaf += L"  \u2022";
                 std::wstring sub = (!gExpRoot.empty() && fp.size() > gExpRoot.size() + 1 && _wcsnicmp(fp.c_str(), gExpRoot.c_str(), gExpRoot.size()) == 0)
                                        ? dirOfPath(fp.substr(gExpRoot.size() + 1)) : dirOfPath(fp);
-                int isz = dpx(15);
+                int isz = dpx(16);
                 drawFileIcon(dc, rawLeaf, false, false, rr.left + dpx(8), ry + (rowH - isz) / 2, isz, t, idx == gQuickSel, &qg);
                 RECT lr{rr.left + dpx(8) + isz + dpx(8), ry, rr.right - dpx(8), ry + rowH};
                 SetTextColor(dc, idx == gQuickSel ? selTextCol() : t.text);
@@ -9401,8 +10794,8 @@ static ConsolePos consoleHitTest(int mx, int my)
 {
     if (gSecRowMap.empty()) return {0, 0};
     int lh = std::max(1, gSecLineH);
-    int relRow = (my - gSecBodyTop) / lh;
-    int vis = std::max(1, (gSecBodyBot - gSecBodyTop) / lh);
+    int relRow = (my - gSecBodyTop + gSecOffY) / lh;
+    int vis = std::max(1, (gSecBodyBot - gSecBodyTop) / lh + 1);
     relRow = std::clamp(relRow, 0, vis - 1);
     int vr = std::clamp(gSecScrollDrawn + relRow, 0, (int)gSecRowMap.size() - 1);
     const auto &rm = gSecRowMap[vr];
@@ -9443,7 +10836,7 @@ static std::wstring consoleSelectedText(const std::vector<std::wstring> &lines, 
 static bool tryJumpOutputDiag(int mx, int my)
 {
     if (my < gSecBodyTop || my >= gSecBodyBot || mx < gSecBodyLeft || mx >= gSecBodyRight) return false;
-    int row = gSecScrollDrawn + (my - gSecBodyTop) / std::max(1, gSecLineH);
+    int row = gSecScrollDrawn + (my - gSecBodyTop + gSecOffY) / std::max(1, gSecLineH);
     if (row < 0 || row >= (int)gSecRowMap.size()) return false;
     int li = gSecRowMap[row].srcIdx;
     if (li < 0 || li >= (int)gOutLines.size()) return false;
@@ -9697,23 +11090,23 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         double now = nowSec();
         float dt = (float)std::clamp(now - gLastTickSec, 0.0, 0.050);
         gLastTickSec = now;
-        bool needPaint = false;
+        bool needPaint = false, edAnim = false, secAnim = false, topRAnim = false, otherAnim = false;
 
         // Smooth fake-scroll easing across Explorer, Picker, Quick Switch, and Secondary console
-        auto easeScroll = [&](double &anim, int tgt) {
-            double d = (double)tgt - anim;
+        auto easeScroll = [&](double &anim, double tgt, bool &flag) {
+            double d = tgt - anim;
             if (fabs(d) > 0.004)
             {
                 anim += d * (1.0 - exp(-22.0 * dt));
-                if (fabs((double)tgt - anim) < 0.008) anim = (double)tgt;
-                needPaint = true;
+                if (fabs(tgt - anim) < 0.008) anim = tgt;
+                flag = true; needPaint = true;
             }
-            else if (anim != (double)tgt) { anim = (double)tgt; needPaint = true; }
+            else if (anim != tgt) { anim = tgt; flag = true; needPaint = true; }
         };
-        if (gExpOpen && !gExpRoot.empty()) easeScroll(gExpScrollAnim, gExpScroll);
-        if (gPickOpen) easeScroll(gPickScrollAnim, gPickScroll);
-        if (gQuickOpen) easeScroll(gQuickScrollAnim, gQuickScroll);
-        if (hasDocPreview() && gDocPreview && isMdDoc()) easeScroll(gMdScrollAnim, gMdScroll);
+        if (gExpOpen && !gExpRoot.empty()) easeScroll(gExpScrollAnim, (double)gExpScroll, otherAnim);
+        if (gPickOpen) easeScroll(gPickScrollAnim, (double)gPickScroll, otherAnim);
+        if (gQuickOpen) easeScroll(gQuickScrollAnim, (double)gQuickScroll, otherAnim);
+        if (hasDocPreview() && gDocPreview && isMdDoc()) easeScroll(gMdScrollAnim, (double)gMdScroll, otherAnim);
         // Smooth fade for hover-only top-right Code | Preview toggle
         {
             float tgtA = (hasDocPreview() && gPrevHoverZone) ? 1.0f : 0.0f;
@@ -9721,9 +11114,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 gPrevToggleAlpha += (tgtA - gPrevToggleAlpha) * (1.0f - expf(-20.0f * dt));
                 if (fabsf(tgtA - gPrevToggleAlpha) < 0.015f) gPrevToggleAlpha = tgtA;
-                needPaint = true;
+                otherAnim = true; needPaint = true;
             }
-            else if (gPrevToggleAlpha != tgtA) { gPrevToggleAlpha = tgtA; needPaint = true; }
+            else if (gPrevToggleAlpha != tgtA) { gPrevToggleAlpha = tgtA; otherAnim = true; needPaint = true; }
         }
         // Auto-reload Markdown/SVG from disk every ~0.5s when clean and viewing Preview
         if (hasDocPreview() && gDocPreview && !ed.path.empty() && !ed.dirty && (now - gLastAutoReloadSec) >= 0.5)
@@ -9736,18 +11129,21 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 if (readFileUtf8Wide(ed.path, fresh))
                 {
                     setLinesFromWide(fresh);
-                    ed.fileSizeBytes = (long long)fresh.size();
+                    WIN32_FILE_ATTRIBUTE_DATA fad{};
+                    if (GetFileAttributesExW(ed.path.c_str(), GetFileExInfoStandard, &fad))
+                        ed.fileSizeBytes = ((long long)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
                     ed.diskMtime = mt;
+                    gMdWheelAcc = 0;
                     clampPos(ed.cur); clampPos(ed.anc);
                     ed.blockCacheValid = false; gVisValid = false; gEdVer++;
-                    needPaint = true;
+                    otherAnim = true; needPaint = true;
                 }
             }
         }
         if (gSecOpen)
         {
-            if (gSecTab == 1 && !gTermTabs.empty()) easeScroll(curTerm().scrollAnim, curTerm().scroll);
-            else if (gSecTab == 0) easeScroll(gOutScrollAnim, gOutScroll);
+            if (gSecTab == 1 && !gTermTabs.empty()) easeScroll(curTerm().scrollAnim, curTerm().scroll, secAnim);
+            else if (gSecTab == 0) easeScroll(gOutScrollAnim, gOutScroll, secAnim);
         }
 
         // Smooth scroll easing (only repaint when rounded pixel row shifts, keep caret locked to its line!)
@@ -9755,14 +11151,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (fabs(sd) > 0.25 || ed.scrollY != ed.targetScrollY)
         {
             double prevSY = ed.scrollY;
-            if (fabs(sd) > 0.25) ed.scrollY += sd * (1.0 - exp(-22.0 * dt));
+            if (fabs(sd) > 0.25) ed.scrollY += sd * (1.0 - exp(-24.0 * dt));
             else ed.scrollY = ed.targetScrollY;
             int prevPx = (int)lround(prevSY), curPx = (int)lround(ed.scrollY);
             if (curPx != prevPx)
             {
                 float dsy = (float)(curPx - prevPx);
                 if (gCaretLeadX >= 0.0f) { gCaretLeadY -= dsy; gCaretTrailY -= dsy; gCaretTY -= dsy; }
-                needPaint = true;
+                edAnim = true; needPaint = true;
             }
         }
 
@@ -9853,7 +11249,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 if (sb.a < 0.01f) sb.a = 0.0f;
             }
             if (sb.x != ox || sb.y != oy || sb.w != ow || sb.h != oh || sb.r != or_ || sb.a != oa)
-                needPaint = true;
+                { otherAnim = true; needPaint = true; }
         };
         int tlIdx = (gMenuOpen >= 0) ? (5 + gMenuOpen) : ((gTopHover >= 5 && gTopHover <= 7) ? gTopHover : -1);
         if (tlIdx >= 0)
@@ -9863,14 +11259,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         else stepSlide(gTopLSlide, false, 0, 0, 0, 0, (float)dpx(5));
 
-        int trIdx = (gTopHover >= 0 && gTopHover <= 4) ? gTopHover : (gSettingsOpen ? 3 : -1);
-        if (trIdx >= 0)
+        // Stationary fade for top-right controls (min, max, close, settings, run)
+        float kTR = 1.0f - expf(-30.0f * dt);
+        for (int i = 0; i < 5; i++)
         {
-            const RECT &tr = gTopBtns[trIdx];
-            float rad = (trIdx == 3 || trIdx == 4) ? (float)dpx(5) : 0.0f;
-            stepSlide(gTopRSlide, true, (float)tr.left, (float)tr.top, (float)(tr.right - tr.left), (float)(tr.bottom - tr.top), rad);
+            float tgt = (gTopHover == i || (i == 3 && gSettingsOpen)) ? 1.0f : 0.0f;
+            float prev = gTopRAlpha[i];
+            if (fabsf(tgt - prev) > 0.01f) gTopRAlpha[i] += (tgt - prev) * kTR;
+            else gTopRAlpha[i] = tgt;
+            if (fabsf(gTopRAlpha[i] - tgt) < 0.015f) gTopRAlpha[i] = tgt;
+            if (gTopRAlpha[i] != prev) { topRAnim = true; needPaint = true; }
         }
-        else stepSlide(gTopRSlide, false, 0, 0, 0, 0, 0);
 
         bool expCreating = (gExpPromptMode == 1 || gExpPromptMode == 2) && !gExpPromptParent.empty();
         if (gExpOpen && !gExpRoot.empty() && gExpHover >= 0 && !expCreating)
@@ -9894,7 +11293,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if ((gExpPromptMode == 1 || gExpPromptMode == 2) && gExpOpen && (now - sLastGhostPaint) >= 0.04)
         {
             sLastGhostPaint = now;
-            needPaint = true;
+            InvalidateRect(h, &gExpRect, FALSE);
         }
         // Crash recovery: snapshot dirty text buffers after a short idle (or every 10s while typing).
         static uint64_t sSeenVer = 0;
@@ -9933,7 +11332,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         // Smart idle caret throttling: Solid=0 Hz, Classic blink=2 Hz, Smooth breathe=~30 Hz (caret-only dirty rect!)
         bool edCaretVis = !ed.isBinary && !(ed.flcType != 0 && !gFlcSource) && !(hasDocPreview() && gDocPreview) && gSecFocus == 0 &&
-                          !gPickOpen && !gSettingsOpen && !gShortcutsOpen && gMenuOpen < 0 && gCtxOpen == 0 && GetFocus() == h &&
+                          !gPickOpen && !gSettingsOpen && !gShortcutsOpen && !gModal.active && gMenuOpen < 0 && gCtxOpen == 0 && GetFocus() == h &&
                           !anyTextInputActive();
         bool caretOnly = false;
         double idle = now - gLastMoveSec;
@@ -9951,7 +11350,28 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
         }
         if (needPaint)
-            InvalidateRect(h, NULL, FALSE);
+        {
+            bool hasOvl = gPickOpen || gSettingsOpen || gShortcutsOpen || gQuickOpen || gModal.active ||
+                          gMenuOpen >= 0 || gCtxOpen != 0 || gFindOpen || gGotoOpen || ed.acOpen ||
+                          gExpDockActive || gSecDockActive;
+            if (!otherAnim && !hasOvl && edAnim && !secAnim && !topRAnim)
+            {
+                RECT cr{}; GetClientRect(h, &cr);
+                RECT er = edRect(cr.right, cr.bottom);
+                RECT ecRc{er.left, er.top - edPad(), er.right, er.bottom};
+                InvalidateRect(h, &ecRc, FALSE);
+            }
+            else if (!otherAnim && !hasOvl && secAnim && !edAnim && !topRAnim && gSecOpen)
+                InvalidateRect(h, &gSecRect, FALSE);
+            else if (!otherAnim && !hasOvl && topRAnim && !edAnim && !secAnim)
+            {
+                RECT cr{}; GetClientRect(h, &cr);
+                RECT tbRc{0, 0, cr.right, topBarH()};
+                InvalidateRect(h, &tbRc, FALSE);
+            }
+            else
+                InvalidateRect(h, NULL, FALSE);
+        }
         else if (caretOnly && gEdCacheValid && gCaretLeadX >= 0.0f && fabsf(gCaretLeadX - gCaretTrailX) < 0.8f && fabsf(gCaretLeadY - gCaretTrailY) < 0.8f)
         {
             RECT cr2{(int)floorf(gCaretLeadX) - 3, (int)floorf(gCaretLeadY) - 3,
@@ -10161,8 +11581,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                     else if (act == 404) consoleSelectAll(gSecTab == 1);
                     else if (act == 405)
                     {
-                        if (gSecTab == 1) { TermTab &tb = curTerm(); tb.lines.clear(); tb.input.clear(); tb.sel = {}; tb.scroll = 0; tb.scrollAnim = 0.0; tb.followBottom = true; tb.autoScroll = true; }
-                        else { gOutLines.clear(); gOutInput.clear(); gOutSel = {}; gOutScroll = 0; gOutScrollAnim = 0.0; gOutFollowBottom = true; gOutAutoScroll = true; }
+                        if (gSecTab == 1) { TermTab &tb = curTerm(); tb.lines.clear(); tb.input.clear(); tb.sel = {}; tb.scroll = 0; tb.scrollAnim = 0.0; tb.followBottom = true; tb.autoScroll = true; tb.trimLeadingBlank = true; gSecVer++; }
+                        else { gOutLines.clear(); gOutInput.clear(); gOutSel = {}; gOutScroll = 0; gOutScrollAnim = 0.0; gOutFollowBottom = true; gOutAutoScroll = true; gSecVer++; }
                     }
                     else if (act == 205) startExpCreatePrompt(1);
                     else if (act == 206) startExpCreatePrompt(2);
@@ -10176,7 +11596,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                         tb.shellLabel = gTermShells[act - 300].label;
                         saveSettings();
                         stopTerminal(tb);
-                        tb.lines.clear(); tb.input.clear(); tb.sel = {};
+                        tb.lines.clear(); tb.input.clear(); tb.sel = {}; tb.trimLeadingBlank = true; gSecVer++;
                         tb.scroll = 0; tb.scrollAnim = 0.0; tb.autoScroll = true; tb.followBottom = true;
                         gSecTab = 1; gSecFocus = 2;
                         startTerminal(tb);
@@ -10205,8 +11625,60 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                     else if (act == 3) openFolderDialog();
                     else if (act == 4) openQuickSwitch();
                     else if (act == 5) saveFile(false);
-                    else if (act == 6) { gSettingsOpen = true; gShortcutsOpen = false; gCompEditing = false; gFlagsEditing = false; }
-                    else if (act == 7) PostMessageW(h, WM_CLOSE, 0, 0);
+                    else if (act == 6)
+                    {
+                        if (gExpRoot.empty()) openFolderDialog();
+                        if (!gExpRoot.empty())
+                        {
+                            std::wstring cmPath = joinPath(gExpRoot, L"CMakeLists.txt");
+                            if (fileExists(cmPath) && !isCatppManagedCmake(cmPath))
+                                showAppModal(L"This folder already has a custom CMakeLists.txt.\nCatPP won't overwrite it. Add '# catpp-managed' on line 1 if you want automatic management.", L"Setup OpenGL", MB_OK | MB_ICONINFORMATION);
+                            else
+                            {
+                                CreateDirectoryW(joinPath(gExpRoot, L"src").c_str(), NULL);
+                                CreateDirectoryW(joinPath(gExpRoot, L"include").c_str(), NULL);
+                                CreateDirectoryW(joinPath(gExpRoot, L"third_party").c_str(), NULL);
+                                std::wstring mainCpp = joinPath(gExpRoot, L"src\\main.cpp");
+                                if (!fileExists(mainCpp))
+                                {
+                                    bool hasGlad1 = !findSubdirWithFile(gExpRoot, L"glad\\glad.h", 5).empty();
+                                    std::string starter = hasGlad1
+                                        ? "#include <glad/glad.h>\n#include <GLFW/glfw3.h>\n#include <iostream>\n\n"
+                                          "static const char* kVert = R\"(\n#version 330 core\nlayout (location = 0) in vec3 aPos;\nlayout (location = 1) in vec3 aColor;\nout vec3 vColor;\nvoid main() {\n    vColor = aColor;\n    gl_Position = vec4(aPos, 1.0);\n}\n)\";\n"
+                                          "static const char* kFrag = R\"(\n#version 330 core\nin vec3 vColor;\nout vec4 FragColor;\nvoid main() {\n    FragColor = vec4(vColor, 1.0);\n}\n)\";\n\n"
+                                          "static GLuint compile(GLenum t, const char* s) { GLuint sh = glCreateShader(t); glShaderSource(sh, 1, &s, nullptr); glCompileShader(sh); return sh; }\n\n"
+                                          "int main() {\n    if (!glfwInit()) return -1;\n    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);\n    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);\n    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);\n    GLFWwindow* w = glfwCreateWindow(1024, 640, \"CatPP OpenGL\", nullptr, nullptr);\n    if (!w) { glfwTerminate(); return -1; }\n    glfwMakeContextCurrent(w); glfwSwapInterval(1);\n    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) { std::cerr << \"GLAD init failed\\n\"; return -1; }\n    GLuint vs = compile(GL_VERTEX_SHADER, kVert), fs = compile(GL_FRAGMENT_SHADER, kFrag);\n    GLuint prog = glCreateProgram(); glAttachShader(prog, vs); glAttachShader(prog, fs); glLinkProgram(prog);\n    glDeleteShader(vs); glDeleteShader(fs);\n    float verts[] = { -0.6f, -0.5f, 0.0f, 1.0f, 0.2f, 0.3f,  0.6f, -0.5f, 0.0f, 0.2f, 0.9f, 0.4f,  0.0f, 0.6f, 0.0f, 0.2f, 0.5f, 1.0f };\n"
+                                          "    GLuint vao = 0, vbo = 0; glGenVertexArrays(1, &vao); glGenBuffers(1, &vbo);\n    glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);\n    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);\n    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0); glEnableVertexAttribArray(0);\n    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float))); glEnableVertexAttribArray(1);\n"
+                                          "    while (!glfwWindowShouldClose(w)) {\n        if (glfwGetKey(w, GLFW_KEY_ESCAPE) == GLFW_PRESS) glfwSetWindowShouldClose(w, GLFW_TRUE);\n        glClearColor(0.08f, 0.09f, 0.12f, 1.0f); glClear(GL_COLOR_BUFFER_BIT);\n        glUseProgram(prog); glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES, 0, 3);\n        glfwSwapBuffers(w); glfwPollEvents();\n    }\n    glDeleteVertexArrays(1, &vao); glDeleteBuffers(1, &vbo); glDeleteProgram(prog);\n    glfwDestroyWindow(w); glfwTerminate();\n    return 0;\n}\n"
+                                        : "#include <GLFW/glfw3.h>\n#include <GL/gl.h>\n#include <iostream>\n\n"
+                                          "// Zero-download starter! Drop GLAD into third_party/glad to use OpenGL 3.3+ shaders (type 'triangle').\n"
+                                          "int main() {\n    if (!glfwInit()) { std::cerr << \"GLFW init failed\\n\"; return -1; }\n"
+                                          "    GLFWwindow* w = glfwCreateWindow(1024, 640, \"CatPP OpenGL\", nullptr, nullptr);\n"
+                                          "    if (!w) { glfwTerminate(); return -1; }\n"
+                                          "    glfwMakeContextCurrent(w); glfwSwapInterval(1);\n"
+                                          "    while (!glfwWindowShouldClose(w)) {\n        if (glfwGetKey(w, GLFW_KEY_ESCAPE) == GLFW_PRESS) glfwSetWindowShouldClose(w, GLFW_TRUE);\n"
+                                          "        int fw = 1, fh = 1; glfwGetFramebufferSize(w, &fw, &fh); glViewport(0, 0, fw, fh);\n"
+                                          "        glClearColor(0.08f, 0.09f, 0.12f, 1.0f); glClear(GL_COLOR_BUFFER_BIT);\n"
+                                          "        glBegin(GL_TRIANGLES);\n        glColor3f(1.0f, 0.25f, 0.35f); glVertex2f(-0.6f, -0.5f);\n        glColor3f(0.2f, 0.9f, 0.45f); glVertex2f(0.6f, -0.5f);\n        glColor3f(0.25f, 0.55f, 1.0f); glVertex2f(0.0f, 0.6f);\n        glEnd();\n        glfwSwapBuffers(w); glfwPollEvents();\n    }\n    glfwDestroyWindow(w); glfwTerminate();\n    return 0;\n}\n";
+                                    writeUtf8Atomic(mainCpp, starter);
+                                }
+                                std::wstring msg;
+                                syncAutoCMake(gExpRoot, true, msg);
+                                refreshExpKeepOpen();
+                                if (fileExists(mainCpp)) loadFileByPath(mainCpp);
+                                showAppModal(L"OpenGL project ready!\n\n" + msg + L"\n\nPress Ctrl+R (Run) to build and launch.", L"Setup OpenGL", MB_OK | MB_ICONINFORMATION);
+                            }
+                        }
+                    }
+                    else if (act == 7)
+                    {
+                        std::wstring msg;
+                        syncAutoCMake(gExpRoot, true, msg);
+                        refreshExpKeepOpen();
+                        showAppModal(msg, L"Sync CMakeLists.txt", MB_OK | MB_ICONINFORMATION);
+                    }
+                    else if (act == 8) { gSettingsOpen = true; gShortcutsOpen = false; gCompEditing = false; gFlagsEditing = false; }
+                    else if (act == 9) PostMessageW(h, WM_CLOSE, 0, 0);
                     else if (act == 10) undoStep();
                     else if (act == 11) redoStep();
                     else if (act == 12) { gFindOpen = true; gReplaceOpen = false; gFocusReplace = false; gGotoOpen = false; syncInCursor(1, gFindQuery, true); }
@@ -10613,6 +12085,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 gTermShells = detectShells();
                 if (!gTermShells.empty())
                 {
+                    if (gTermShells.empty()) gTermShells = detectShells();
                     gCtxOpen = 3; gCtxX = gSecShellRc.left; gCtxY = gSecShellRc.bottom + dpx(4); gCtxHover = -1;
                 }
                 InvalidateRect(h, NULL, FALSE); return 0;
@@ -10622,15 +12095,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 for (int ti = 0; ti < (int)gTermTabs.size() && ti < kMaxTermTabs; ti++)
                 {
                     if (gTermTabCloseRc[ti].right > gTermTabCloseRc[ti].left && PtInRect(&gTermTabCloseRc[ti], pt))
-                    { closeTermTab(ti); gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); InvalidateRect(h, NULL, FALSE); return 0; }
+                    { closeTermTab(ti); gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); gSecVer++; InvalidateRect(h, NULL, FALSE); return 0; }
                     if (PtInRect(&gTermTabRc[ti], pt))
-                    { gTermIdx = ti; gSecFocus = 2; gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); startTerminal(curTerm()); InvalidateRect(h, NULL, FALSE); return 0; }
+                    { gTermIdx = ti; gSecFocus = 2; gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); gSecVer++; startTerminal(curTerm()); InvalidateRect(h, NULL, FALSE); return 0; }
                 }
                 if (gTermAddRc.right > gTermAddRc.left && PtInRect(&gTermAddRc, pt))
-                { addTermTab(); gSecFocus = 2; gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); InvalidateRect(h, NULL, FALSE); return 0; }
+                { addTermTab(); gSecFocus = 2; gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); gSecVer++; InvalidateRect(h, NULL, FALSE); return 0; }
             }
             for (int ti = 0; ti < 2; ti++)
-                if (PtInRect(&gSecTabRc[ti], pt)) { gSecTab = ti; gSecFocus = ti + 1; gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); if (ti == 1) startTerminal(curTerm()); InvalidateRect(h, NULL, FALSE); return 0; }
+                if (PtInRect(&gSecTabRc[ti], pt)) { gSecTab = ti; gSecFocus = ti + 1; gSecRowMap.clear(); gSecInpSrcIdx = -1; gSecPromptLen = 0; gSecInpCopy.clear(); gSecVer++; if (ti == 1) startTerminal(curTerm()); InvalidateRect(h, NULL, FALSE); return 0; }
             if (PtInRect(&gSecHeadRect, pt))
             {
                 gSecDockDrag = true; gSecDockActive = false;
@@ -10854,12 +12327,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if ((gSecTab == 1 && !gTermTabs.empty() && curTerm().sel.dragging) || (gSecTab == 0 && gOutSel.dragging))
         {
             ConsoleSel &sel = (gSecTab == 1) ? curTerm().sel : gOutSel;
-            int &sc = (gSecTab == 1) ? curTerm().scroll : gOutScroll;
+            double &sc = (gSecTab == 1) ? curTerm().scroll : gOutScroll;
             bool &follow = (gSecTab == 1) ? curTerm().followBottom : gOutFollowBottom;
             int vis = std::max(1, (gSecBodyBot - gSecBodyTop) / std::max(1, gSecLineH));
             int maxS = std::max(0, (int)gSecRowMap.size() - vis);
-            if (my < gSecBodyTop) { sc = std::max(0, sc - 1); follow = (sc >= maxS); }
-            else if (my >= gSecBodyBot) { sc = std::min(maxS, sc + 1); follow = (sc >= maxS); }
+            if (my < gSecBodyTop) { sc = std::max(0.0, sc - 1.0); follow = (sc >= maxS - 0.01); }
+            else if (my >= gSecBodyBot) { sc = std::min((double)maxS, sc + 1.0); follow = (sc >= maxS - 0.01); }
             sel.cur = consoleHitTest(mx, my);
             sel.active = !(sel.anc == sel.cur);
             InvalidateRect(h, NULL, FALSE);
@@ -11089,41 +12562,50 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (gSecOpen && PtInRect(&gSecRect, pt))
         {
-            gSecWheelAcc += delta;
-            int step = gSecWheelAcc / 40; // smooth trackpad scroll; 3 lines per 120-delta wheel notch
-            gSecWheelAcc -= step * 40;
-            if (step != 0)
-            {
-                int vis = std::max(1, (gSecBodyBot - gSecBodyTop) / std::max(1, gSecLineH));
-                int maxS = std::max(0, (int)gSecRowMap.size() - vis);
-                int &sc = (gSecTab == 1) ? curTerm().scroll : gOutScroll;
-                bool &follow = (gSecTab == 1) ? curTerm().followBottom : gOutFollowBottom;
-                sc = std::clamp(sc - step, 0, maxS);
-                follow = (sc >= maxS);
-                InvalidateRect(h, NULL, FALSE);
-            }
+            int vis = std::max(1, (gSecBodyBot - gSecBodyTop) / std::max(1, gSecLineH));
+            int maxS = std::max(0, (int)gSecRowMap.size() - vis);
+            double &sc = (gSecTab == 1) ? curTerm().scroll : gOutScroll;
+            double &scAnim = (gSecTab == 1) ? curTerm().scrollAnim : gOutScrollAnim;
+            bool &follow = (gSecTab == 1) ? curTerm().followBottom : gOutFollowBottom;
+            int wl = wheelLines();
+            double stepRows = (wl < 0) ? (double)vis * (delta / 120.0) : (delta / 120.0) * wl;
+            sc = std::clamp(sc - stepRows, 0.0, (double)maxS);
+            // Precision trackpad micro-deltas track 1:1 immediately with zero sluggish quantization
+            if (abs(delta) < 120 && fabs(sc - scAnim) < 2.5) scAnim = sc;
+            follow = (sc >= maxS - 0.01);
+            InvalidateRect(h, &gSecRect, FALSE);
             return 0;
         }
-        if (hasDocPreview() && gDocPreview)
+        RECT crW{}; GetClientRect(h, &crW);
+        RECT erW = edRect(crW.right, crW.bottom);
+        if (hasDocPreview() && gDocPreview && PtInRect(&erW, pt))
         {
             if (isSvgDoc()) { gSvgZoom = std::clamp(gSvgZoom * (delta > 0 ? 1.12f : 0.89f), 0.2f, 8.0f); InvalidateRect(h, NULL, FALSE); }
             else
             {
-                RECT cr{}; GetClientRect(h, &cr);
-                RECT er = edRect(cr.right, cr.bottom);
-                int vh = std::max(1, (int)(er.bottom - (er.top - edPad())));
-                gMdWheelAcc += delta;
-                int step = gMdWheelAcc / 40;
-                gMdWheelAcc -= step * 40;
-                if (step != 0)
+                int vh = std::max(1, (int)(erW.bottom - (erW.top - edPad())));
+                int maxMd = std::max(0, gMdTotalH - vh);
+                if (abs(delta) < 120)
                 {
-                    gMdScroll = std::clamp(gMdScroll - step * dpx(24), 0, std::max(0, gMdTotalH - vh));
+                    gMdScroll = std::clamp(gMdScroll - (int)lround((delta / 40.0) * dpx(24)), 0, maxMd);
+                    gMdScrollAnim = (double)gMdScroll;
                     InvalidateRect(h, NULL, FALSE);
+                }
+                else
+                {
+                    gMdWheelAcc += delta;
+                    int step = gMdWheelAcc / 40;
+                    gMdWheelAcc -= step * 40;
+                    if (step != 0)
+                    {
+                        gMdScroll = std::clamp(gMdScroll - step * dpx(24), 0, maxMd);
+                        InvalidateRect(h, NULL, FALSE);
+                    }
                 }
             }
             return 0;
         }
-        if (ed.flcType != 0 && !gFlcSource && !ed.isBinary)
+        if (ed.flcType != 0 && !gFlcSource && !ed.isBinary && PtInRect(&erW, pt))
         {
             gFlcZoom = std::clamp(gFlcZoom * (delta > 0 ? 1.1f : 0.91f), 0.4f, 2.5f);
             InvalidateRect(h, NULL, FALSE);
@@ -11132,17 +12614,61 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (GetKeyState(VK_CONTROL) & 0x8000)
         {
             gFontPt = std::clamp(gFontPt + (delta > 0 ? 1 : -1), 8, 32);
-            rebuildFonts(); gVisValid = false; saveSettings();
+            rebuildFonts(); gVisValid = false;
+            int vh = std::max(1, (int)(erW.bottom - erW.top));
+            HDC tdc = GetDC(h);
+            int gw = tdc ? gutterWidth(tdc) : dpx(44);
+            if (tdc) ReleaseDC(h, tdc);
+            ensureVisRows(wrapColsFor(erW, gw));
+            double maxY = editorMaxScrollY(vh);
+            ed.targetScrollY = std::clamp(ed.targetScrollY, 0.0, maxY);
+            ed.scrollY = std::clamp(ed.scrollY, 0.0, maxY);
+            saveSettings();
         }
         else
         {
-            RECT cr{}; GetClientRect(h, &cr);
-            RECT er = edRect(cr.right, cr.bottom);
-            int vh = std::max(1, (int)(er.bottom - er.top));
+            int vh = std::max(1, (int)(erW.bottom - erW.top));
             double maxY = editorMaxScrollY(vh);
-            ed.targetScrollY = std::max(0.0, std::min(maxY, ed.targetScrollY - (delta / 120.0) * gLineH * 3));
+            int wl = wheelLines();
+            double stepPx = (wl < 0) ? std::max((double)gLineH, (double)vh - gLineH) * (delta / 120.0)
+                                     : (delta / 120.0) * gLineH * wl;
+            ed.targetScrollY = std::clamp(ed.targetScrollY - stepPx, 0.0, maxY);
+            // Precision trackpad micro-deltas follow 1:1 without sluggish spring lag
+            if (abs(delta) < 120 && fabs(ed.targetScrollY - ed.scrollY) < gLineH * 2.5)
+            {
+                int prevPx = (int)lround(ed.scrollY);
+                ed.scrollY = ed.targetScrollY;
+                int curPx = (int)lround(ed.scrollY);
+                if (curPx != prevPx && gCaretLeadX >= 0.0f)
+                { float dsy = (float)(curPx - prevPx); gCaretLeadY -= dsy; gCaretTrailY -= dsy; gCaretTY -= dsy; }
+            }
+            RECT ecRc{erW.left, erW.top - edPad(), erW.right, erW.bottom};
+            InvalidateRect(h, &ecRc, FALSE);
+            return 0;
         }
         InvalidateRect(h, NULL, FALSE);
+        return 0;
+    }
+    case WM_MOUSEHWHEEL:
+    {
+        POINT hpt{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ScreenToClient(h, &hpt);
+        if (!gSet.wordWrap && !ed.isBinary && !(hasDocPreview() && gDocPreview) && !(ed.flcType != 0 && !gFlcSource) &&
+            !gPickOpen && !gQuickOpen && !gSettingsOpen && !gShortcutsOpen && gMenuOpen < 0 && gCtxOpen == 0 &&
+            !(gExpOpen && PtInRect(&gExpRect, hpt)) && !(gSecOpen && PtInRect(&gSecRect, hpt)))
+        {
+            int delta = GET_WHEEL_DELTA_WPARAM(w);
+            double prevSX = ed.scrollX;
+            ed.scrollX = std::clamp(ed.scrollX + (delta / 120.0) * gCharW * 4.0, 0.0, 20000.0);
+            if (ed.scrollX != prevSX)
+            {
+                if (gCaretLeadX >= 0.0f)
+                { float dsx = (float)(ed.scrollX - prevSX); gCaretLeadX -= dsx; gCaretTrailX -= dsx; gCaretTX -= dsx; }
+                RECT cr{}; GetClientRect(h, &cr);
+                RECT er = edRect(cr.right, cr.bottom);
+                RECT ecRc{er.left, er.top - edPad(), er.right, er.bottom};
+                InvalidateRect(h, &ecRc, FALSE);
+            }
+        }
         return 0;
     }
     case WM_SETCURSOR:
@@ -11225,7 +12751,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 if (PtInRect(&gSecHeadRect, pt)) { SetCursor(LoadCursorW(NULL, IDC_SIZEALL)); return TRUE; }
                 if (gSecTab == 0 && pt.y >= gSecBodyTop && pt.y < gSecBodyBot && pt.x >= gSecBodyLeft && pt.x < gSecBodyRight)
                 {
-                    int row = gSecScrollDrawn + (pt.y - gSecBodyTop) / std::max(1, gSecLineH);
+                    int row = gSecScrollDrawn + (pt.y - gSecBodyTop + gSecOffY) / std::max(1, gSecLineH);
                     if (row >= 0 && row < (int)gSecRowMap.size())
                     {
                         int li = gSecRowMap[row].srcIdx;
@@ -11331,6 +12857,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                     ed.cur.col--;
                     ed.anc = ed.cur;
                 }
+                ed.acOpen = false;
                 ensureCursorVisible();
                 InvalidateRect(h, NULL, FALSE);
                 return 0;
@@ -11636,14 +13163,23 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 InvalidateRect(h, NULL, FALSE); return 0;
             }
             if (ctrl && w == 'A') { consoleSelectAll(isTerm); InvalidateRect(h, NULL, FALSE); return 0; }
-            if (ctrl && w == 'L') { (isTerm ? tb->lines : gOutLines).clear(); inp.clear(); sel = {}; if (isTerm) { tb->scroll = 0; tb->scrollAnim = 0.0; } else { gOutScroll = 0; gOutScrollAnim = 0.0; } follow = true; autoSc = true; InvalidateRect(h, NULL, FALSE); return 0; }
+            if (ctrl && w == 'L') { (isTerm ? tb->lines : gOutLines).clear(); inp.clear(); sel = {}; if (isTerm) { tb->scroll = 0; tb->scrollAnim = 0.0; tb->trimLeadingBlank = true; } else { gOutScroll = 0; gOutScrollAnim = 0.0; } follow = true; autoSc = true; gSecVer++; InvalidateRect(h, NULL, FALSE); return 0; }
             if (ctrl && w == 'V') { pasteIntoConsole(h, isTerm); InvalidateRect(h, NULL, FALSE); return 0; }
             if (ctrl && w == 'X') { cutOrCopyConsole(h, isTerm, true); InvalidateRect(h, NULL, FALSE); return 0; }
             if (ctrl && w == 'C')
             {
                 if (sel.active) { cutOrCopyConsole(h, isTerm, false); InvalidateRect(h, NULL, FALSE); return 0; }
                 if (shift) return 0;
-                if (!isTerm) stopRun(); else writeStdinBytes(true, "\x03");
+                if (!isTerm) stopRun();
+                else if (!inp.empty())
+                {
+                    if (tb->lines.empty()) tb->lines.push_back(L"");
+                    tb->lines.back() += inp + L"^C";
+                    tb->lines.push_back(L"");
+                    inp.clear(); sel = {}; follow = true; autoSc = true; gSecVer++;
+                    InvalidateRect(h, NULL, FALSE);
+                }
+                else writeStdinBytes(true, "\x03");
                 return 0;
             }
             if (w == VK_BACK) { if (!inp.empty()) popCodePoint(inp); InvalidateRect(h, NULL, FALSE); return 0; }
@@ -11651,13 +13187,37 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 if (isTerm)
                 {
-                    if (!inp.empty()) { tb->hist.push_back(inp); tb->histIdx = -1; }
+                    if (!tb->started)
+                    {
+                        inp.clear(); sel = {}; follow = true; autoSc = true;
+                        startTerminal(*tb);
+                        InvalidateRect(h, NULL, FALSE); return 0;
+                    }
+                    std::wstring trimmed = trimW(inp);
+                    std::wstring lo = toLowerW(trimmed);
+                    if (!inp.empty())
+                    {
+                        tb->hist.push_back(inp);
+                        if (tb->hist.size() > 200) tb->hist.erase(tb->hist.begin());
+                        tb->histIdx = -1;
+                    }
+                    // Intercept cls/clear/Clear-Host locally because piped consoles throw "The handle is invalid"
+                    if (lo == L"cls" || lo == L"clear" || lo == L"clear-host")
+                    {
+                        tb->lines.clear(); inp.clear(); sel = {};
+                        tb->scroll = 0.0; tb->scrollAnim = 0.0;
+                        tb->trimLeadingBlank = true;
+                        follow = true; autoSc = true; gSecVer++;
+                        writeStdinLine(true, L"");
+                        InvalidateRect(h, NULL, FALSE); return 0;
+                    }
                     // PowerShell 7 / Windows PowerShell echo stdin back on stdout; avoid doubling the command line.
                     bool shellEchoes = (tb->shellLabel == L"PowerShell 7" || tb->shellLabel == L"PowerShell");
                     if (!shellEchoes)
                     {
                         if (tb->lines.empty()) tb->lines.push_back(L"");
                         tb->lines.back() += inp; tb->lines.push_back(L"");
+                        gSecVer++;
                     }
                     writeStdinLine(true, inp);
                     sel = {}; follow = true; autoSc = true;
@@ -11758,7 +13318,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (w == VK_DOWN) { ed.acSel = (ed.acSel + 1) % (int)ed.acList.size(); InvalidateRect(h, NULL, FALSE); return 0; }
             if (w == VK_UP) { ed.acSel = (ed.acSel + (int)ed.acList.size() - 1) % (int)ed.acList.size(); InvalidateRect(h, NULL, FALSE); return 0; }
             if (w == VK_ESCAPE) { ed.acOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
-            if (w == VK_TAB || w == VK_RETURN) { acceptSnippet(); ensureCursorVisible(); InvalidateRect(h, NULL, FALSE); return 0; }
+            if (w == VK_TAB || w == VK_RETURN) { acceptSnippet(); InvalidateRect(h, NULL, FALSE); return 0; }
         }
         if (matchCombo(km.moveUp, w, ctrl, shift, alt)) { moveActiveLine(h, -1); return 0; }
         if (matchCombo(km.moveDn, w, ctrl, shift, alt)) { moveActiveLine(h, 1); return 0; }
@@ -11949,6 +13509,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 if (hasSel()) deleteSelection();
                 else if (ed.cur.col < (int)ed.lines[ed.cur.row].size()) { ed.cur.col = eraseAtCodePoint(ed.lines[ed.cur.row], ed.cur.col); ed.dirty = true; }
                 else if (ed.cur.row + 1 < (int)ed.lines.size()) { ed.lines[ed.cur.row] += ed.lines[ed.cur.row + 1]; ed.lines.erase(ed.lines.begin() + ed.cur.row + 1); ed.dirty = true; }
+                updateAutocomplete();
             }
         }
         else return 0;
