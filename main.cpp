@@ -1000,11 +1000,12 @@ struct TermTab
     std::vector<std::wstring> lines, hist;
     int histIdx = -1, escState = 0;
     double scroll = 0.0, scrollAnim = 0.0;
-    bool autoScroll = true, followBottom = true, started = false, trimLeadingBlank = true;
+    bool autoScroll = true, followBottom = true, started = false, trimLeadingBlank = true, truncNoted = false;
     HANDLE proc = NULL, stdinW = NULL, job = NULL;
     uint64_t gen = 0;
     ConsoleSel sel;
 };
+static bool gOutTruncNoted = false;
 static std::vector<std::unique_ptr<TermTab>> gTermTabs;
 static int gTermIdx = 0;
 static uint64_t gNextTermGen = 1;
@@ -1140,11 +1141,13 @@ static void appendPipeUtf8(bool isTerm, const std::string &chunk, uint64_t termG
         if (TermTab *tb = (termGen ? findTermByGenLocked(termGen) : (gTermTabs.empty() ? NULL : gTermTabs[gTermIdx].get())))
         {
             if (tb->pending.size() < 2u * 1024u * 1024u) { tb->pending += w; queued = true; }
+            else if (!tb->truncNoted) { tb->pending += L"\n[output truncated \x2014 buffer limit reached]\n"; tb->truncNoted = true; queued = true; }
         }
     }
     else
     {
         if (gOutPending.size() < 2u * 1024u * 1024u) { gOutPending += w; queued = true; }
+        else if (!gOutTruncNoted) { gOutPending += L"\n[output truncated \x2014 buffer limit reached]\n"; gOutTruncNoted = true; queued = true; }
     }
     LeaveCriticalSection(&gPipeCS);
     if (!queued) return;
@@ -1241,6 +1244,7 @@ static void flushPendingToLines(bool isTerm)
         std::wstring chunk;
         EnterCriticalSection(&gPipeCS);
         chunk.swap(gOutPending);
+        gOutTruncNoted = false;
         LeaveCriticalSection(&gPipeCS);
         int dummyEsc = 0;
         appendChunkToConsole(gOutLines, gOutSel, gOutAutoScroll, gOutFollowBottom, chunk, false, dummyEsc, NULL, NULL, &gOutScroll, &gOutScrollAnim);
@@ -1250,7 +1254,7 @@ static void flushPendingToLines(bool isTerm)
     EnterCriticalSection(&gPipeCS);
     for (auto &tp : gTermTabs)
         if (tp && !tp->pending.empty())
-            batches.push_back({tp->gen, std::move(tp->pending)}), tp->pending.clear();
+            batches.push_back({tp->gen, std::move(tp->pending)}), tp->pending.clear(), tp->truncNoted = false;
     LeaveCriticalSection(&gPipeCS);
     for (auto &b : batches)
     {
@@ -1353,17 +1357,41 @@ static bool spawnPiped(const std::wstring &cmdLine, const std::wstring &cwd, HAN
     SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
     if (!CreatePipe(&outR, &outW, &sa, 0)) { CloseHandle(inR); CloseHandle(inW); ReleaseSRWLockExclusive(&sSpawnLock); return false; }
     SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
-    STARTUPINFOW si{sizeof(si)};
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = guiVisible ? SW_SHOWNORMAL : SW_HIDE;
-    si.hStdInput = inR;
-    si.hStdOutput = outW;
-    si.hStdError = outW;
+    STARTUPINFOEXW siex{};
+    siex.StartupInfo.cb = sizeof(STARTUPINFOW);
+    siex.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    siex.StartupInfo.wShowWindow = guiVisible ? SW_SHOWNORMAL : SW_HIDE;
+    siex.StartupInfo.hStdInput = inR;
+    siex.StartupInfo.hStdOutput = outW;
+    siex.StartupInfo.hStdError = outW;
+    // Isolate inheritance to just {inR, outW} so unrelated inheritable handles cannot leak or pin pipes open.
+    HANDLE inheritable[2] = {inR, outW};
+    std::vector<BYTE> attrBuf;
+    LPPROC_THREAD_ATTRIBUTE_LIST attrList = NULL;
+    SIZE_T attrSize = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &attrSize);
+    if (attrSize > 0)
+    {
+        attrBuf.resize(attrSize);
+        attrList = (LPPROC_THREAD_ATTRIBUTE_LIST)attrBuf.data();
+        if (InitializeProcThreadAttributeList(attrList, 1, 0, &attrSize))
+        {
+            if (UpdateProcThreadAttribute(attrList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inheritable, sizeof(inheritable), NULL, NULL))
+            {
+                siex.StartupInfo.cb = sizeof(STARTUPINFOEXW);
+                siex.lpAttributeList = attrList;
+            }
+            else { DeleteProcThreadAttributeList(attrList); attrList = NULL; }
+        }
+        else attrList = NULL;
+    }
     PROCESS_INFORMATION pi{};
     std::vector<wchar_t> buf(cmdLine.begin(), cmdLine.end()); buf.push_back(0);
     std::vector<wchar_t> env = buildEnvWithPath(prependPath, extraEnv);
-    DWORD flags = CREATE_NO_WINDOW | (jobObj ? CREATE_SUSPENDED : 0) | (env.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT);
-    BOOL ok = CreateProcessW(NULL, buf.data(), NULL, NULL, TRUE, flags, env.empty() ? NULL : env.data(), cwd.empty() ? NULL : cwd.c_str(), &si, &pi);
+    DWORD flags = CREATE_NO_WINDOW | (jobObj ? CREATE_SUSPENDED : 0) | (env.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT) |
+                  (attrList ? EXTENDED_STARTUPINFO_PRESENT : 0);
+    BOOL ok = CreateProcessW(NULL, buf.data(), NULL, NULL, TRUE, flags, env.empty() ? NULL : env.data(), cwd.empty() ? NULL : cwd.c_str(), &siex.StartupInfo, &pi);
+    if (attrList) DeleteProcThreadAttributeList(attrList);
     CloseHandle(inR); CloseHandle(outW);
     ReleaseSRWLockExclusive(&sSpawnLock);
     if (!ok) { CloseHandle(inW); CloseHandle(outR); return false; }
@@ -1420,6 +1448,7 @@ static void stopTerminal(TermTab &tb)
     ti = tb.stdinW; tb.stdinW = NULL;
     tj = tb.job; tb.job = NULL;
     tb.started = false;
+    tb.truncNoted = false;
     if (tb.pending.capacity() > 65536) std::wstring().swap(tb.pending);
     else tb.pending.clear();
     if (gPipeCSInit) LeaveCriticalSection(&gPipeCS);
@@ -1816,7 +1845,7 @@ static bool isCatppManagedCmake(const std::wstring &cmakePath)
     head.resize((size_t)in.gcount());
     return head.find("# catpp-managed") != std::string::npos;
 }
-static bool syncAutoCMake(const std::wstring &root, bool forceCreate, std::wstring &outMsg)
+static bool syncAutoCMake(const std::wstring &root, bool forceCreate, std::wstring &outMsg, const std::wstring &compilerOverride = L"")
 {
     if (root.empty() || !dirExistsW(root)) { outMsg = L"Open a project folder first."; return false; }
     std::wstring cmPath = joinPath(root, L"CMakeLists.txt");
@@ -1956,7 +1985,7 @@ static bool syncAutoCMake(const std::wstring &root, bool forceCreate, std::wstri
     cm += "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n";
     cm += "set(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n\n";
 
-    std::string compDir = toUtf8(dirOfPath(resolveCompilerPath(gSet.compiler)));
+    std::string compDir = toUtf8(dirOfPath(resolveCompilerPath(compilerOverride.empty() ? gSet.compiler : compilerOverride)));
     bool sysGlfw = !compDir.empty() &&
                    (fileExists(joinPath(dirOfPath(fromUtf8(compDir)), L"lib\\libglfw3.a")) ||
                     fileExists(joinPath(dirOfPath(fromUtf8(compDir)), L"lib\\libglfw3dll.a")));
@@ -2156,7 +2185,7 @@ static bool parseCompilerDiag(const std::wstring &line, std::wstring &outFile, i
     outCol = col;
     return true;
 }
-struct RunJob { std::wstring srcPath, exePath, compiler, compFlags, cwd, cmakeExe, cmakeRoot; uint64_t gen; bool tempSrc = false, isCmake = false; };
+struct RunJob { std::wstring srcPath, exePath, compiler, compFlags, cwd, cmakeExe, cmakeRoot; uint64_t gen; bool tempSrc = false, isCmake = false, autoSyncCmake = false; };
 static DWORD WINAPI runWorkerProc(LPVOID param)
 {
     RunJob *job = (RunJob *)param;
@@ -2248,6 +2277,12 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
             push("cmake.exe not found. Run install.bat to install/repair CMake.\n");
             finish(1); return 0;
         }
+        if (job->autoSyncCmake && !isStale())
+        {
+            std::wstring syncMsg;
+            if (syncAutoCMake(job->cmakeRoot, false, syncMsg, job->compiler) && !syncMsg.empty())
+                push("[auto-cmake] " + utf8(syncMsg) + "\n");
+        }
         std::wstring cmakeDir = dirOfPath(job->cmakeExe);
         if (!cmakeDir.empty() && _wcsicmp(cmakeDir.c_str(), compDir.c_str()) != 0)
             envPath = envPath.empty() ? cmakeDir : (envPath + L";" + cmakeDir);
@@ -2257,9 +2292,11 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         bool hasCache = fileExists(cachePath);
         if (hasCache && !cacheHomeMatches(cachePath, job->cmakeRoot))
         {
-            push("[cmake: stale build cache detected — reconfiguring]\n");
+            push("[cmake: stale build cache detected \xE2\x80\x94 reconfiguring]\n");
             DeleteFileW(cachePath.c_str());
             deleteDirTreeFast(joinPath(buildDir, L"CMakeFiles"));
+            if (fileExists(cachePath))
+                push("[cmake: warning \xE2\x80\x94 could not remove stale CMakeCache.txt (file locked?)]\n");
             hasCache = false;
         }
         std::wstring cmakeArgRoot = job->cmakeRoot;
@@ -3186,6 +3223,7 @@ struct Editor
     std::wstring binReason;
     std::vector<LineLexState> lexAt;
     std::vector<std::wstring> rawDelims;
+    std::vector<uint8_t> rawOpenLang; // 255=uncached, else Lang for raw string opening on that row
     bool blockCacheValid = false;
     std::wstring path;
     std::vector<Snapshot> undo, redo;
@@ -3905,7 +3943,7 @@ static bool loadRecoveredBuffer()
         ed.cur = ed.anc = {0, 0};
         ed.scrollY = ed.targetScrollY = ed.scrollX = 0;
         ed.isBinary = false; ed.isImage = false; ed.binReason.clear();
-        ed.blockCacheValid = false; ed.lexAt.clear(); ed.rawDelims.clear();
+        ed.blockCacheValid = false; ed.lexAt.clear(); ed.rawDelims.clear(); ed.rawOpenLang.clear();
         ed.fileSizeBytes = (long long)w.size();
         ed.dirty = true;
         setLinesFromWide(w);
@@ -4086,7 +4124,7 @@ static bool restoreFromCache(const std::wstring &p)
     ed.undo = std::move(s.undo); ed.redo = std::move(s.redo); ed.dirty = s.dirty;
     ed.isBinary = s.isBinary; ed.isImage = s.isImage; ed.isCpp = s.isCpp; ed.binReason.clear();
     ed.lang = s.lang; ed.flcType = s.flcType; ed.fileSizeBytes = s.fileSizeBytes; ed.diskMtime = s.diskMtime;
-    ed.blockCacheValid = false; ed.lexAt.clear(); ed.rawDelims.clear();
+    ed.blockCacheValid = false; ed.lexAt.clear(); ed.rawDelims.clear(); ed.rawOpenLang.clear();
     gFlcSource = s.flcSource; gFlcPanX = gFlcPanY = 0.0f; gFlcZoom = 1.0f;
     gDocPreview = s.docPreview; gMdScroll = 0; gMdScrollAnim = 0.0; gMdWheelAcc = 0; gPrevToggleAlpha = 0.0f; gPrevHoverZone = false;
     gSvgPanX = gSvgPanY = 0.0f; gSvgZoom = 1.0f;
@@ -4275,7 +4313,7 @@ static void loadFileByPath(const std::wstring &p, bool cacheCurrent = true)
     ed.fileSizeBytes = fsz;
     ed.diskMtime = fileMtime(p);
     ed.blockCacheValid = false;
-    ed.lexAt.clear(); ed.rawDelims.clear();
+    ed.lexAt.clear(); ed.rawDelims.clear(); ed.rawOpenLang.clear();
     gVisValid = false;
     gEdVer++;
     if (!hasAnyDirtyBuffer()) clearRecoveryFiles();
@@ -4997,7 +5035,7 @@ static int rawDelimIndex(const std::wstring &delim)
     ed.rawDelims.push_back(delim);
     return (int)ed.rawDelims.size() - 1;
 }
-static bool isRawStringStart(const std::wstring &ln, size_t i, std::wstring &outDelim, size_t &outBodyStart)
+static bool isRawStringStart(std::wstring_view ln, size_t i, std::wstring &outDelim, size_t &outBodyStart)
 {
     size_t n = ln.size();
     if (i + 2 >= n || ln[i] != L'R' || ln[i + 1] != L'"') return false;
@@ -5012,28 +5050,28 @@ static bool isRawStringStart(const std::wstring &ln, size_t i, std::wstring &out
         if (!okPrefix) return false;
     }
     size_t open = ln.find(L'(', i + 2);
-    if (open == std::wstring::npos || open - (i + 2) > 16) return false;
+    if (open == std::wstring_view::npos || open - (i + 2) > 16) return false;
     for (size_t k = i + 2; k < open; k++)
     {
         wchar_t ch = ln[k];
         if (ch == L')' || ch == L'\\' || iswspace(ch)) return false;
     }
-    outDelim = ln.substr(i + 2, open - (i + 2));
+    outDelim.assign(ln.data() + i + 2, open - (i + 2));
     outBodyStart = open + 1;
     return true;
 }
-static size_t findRawStringEnd(const std::wstring &ln, size_t from, const std::wstring &delim)
+static size_t findRawStringEnd(std::wstring_view ln, size_t from, std::wstring_view delim)
 {
     size_t p = from, n = ln.size(), dl = delim.size();
-    while ((p = ln.find(L')', p)) != std::wstring::npos)
+    while ((p = ln.find(L')', p)) != std::wstring_view::npos)
     {
         if (p + 1 + dl < n && (dl == 0 || ln.compare(p + 1, dl, delim) == 0) && ln[p + 1 + dl] == L'"')
             return p;
         p++;
     }
-    return std::wstring::npos;
+    return std::wstring_view::npos;
 }
-static Lang detectRawLangSeg(const std::wstring &delim, const std::wstring *single, const std::vector<std::wstring> *lines, size_t startRow, size_t bodyStart, bool &outSvg)
+static Lang detectRawLangSeg(std::wstring_view delim, const std::wstring_view *single, const std::vector<std::wstring> *lines, size_t startRow, size_t bodyStart, bool &outSvg)
 {
     outSvg = false;
     bool maybeSvg = false;
@@ -5054,10 +5092,10 @@ static Lang detectRawLangSeg(const std::wstring &delim, const std::wstring *sing
     size_t maxRow = std::min(total, startRow + 64);
     for (size_t r = startRow; r < maxRow; r++)
     {
-        const std::wstring &ln = single ? *single : (*lines)[r];
+        std::wstring_view ln = single ? *single : std::wstring_view((*lines)[r]);
         size_t s0 = (r == startRow) ? std::min(bodyStart, ln.size()) : 0;
         size_t s1 = findRawStringEnd(ln, s0, delim);
-        std::wstring_view seg(ln.data() + s0, ((s1 == std::wstring::npos) ? ln.size() : s1) - s0);
+        std::wstring_view seg = ln.substr(s0, ((s1 == std::wstring_view::npos) ? ln.size() : s1) - s0);
         if (seg.find(L"#version") != std::wstring_view::npos || seg.find(L"gl_Position") != std::wstring_view::npos ||
             seg.find(L"gl_FragCoord") != std::wstring_view::npos || seg.find(L"gl_FragColor") != std::wstring_view::npos ||
             seg.find(L"gl_GlobalInvocationID") != std::wstring_view::npos || seg.find(L"gl_VertexID") != std::wstring_view::npos ||
@@ -5115,6 +5153,7 @@ static void ensureLexCache()
     ed.lexAt.assign(ed.lines.size(), LineLexState{});
     ed.rawDelims.clear();
     ed.rawDelims.push_back(L"");
+    ed.rawOpenLang.assign(ed.lines.size(), 255);
     LineLexState st{};
     bool allowRaw = (ed.lang == LANG_CPP || ed.lang == LANG_OBJC);
     for (size_t r = 0; r < ed.lines.size(); r++)
@@ -5165,6 +5204,7 @@ static void ensureLexCache()
                         {
                             bool isSvg = false;
                             Lang rl = detectRawLang(dm, ed.lines, r, bs, isSvg);
+                            ed.rawOpenLang[r] = (uint8_t)rl;
                             st.rawDelimId = (int16_t)rid;
                             st.rawLang = (uint8_t)rl;
                             st.rawSvg = (rl == LANG_HTML && isSvg) ? 1 : 0;
@@ -5649,7 +5689,7 @@ static bool newEmptyBuffer()
     ed.flcType = 0;
     ed.lang = LANG_CPP;
     ed.blockCacheValid = false;
-    ed.lexAt.clear(); ed.rawDelims.clear();
+    ed.lexAt.clear(); ed.rawDelims.clear(); ed.rawOpenLang.clear();
     ed.fileSizeBytes = 0;
     ed.diskMtime = 0;
     gFlcSource = false; gFlcPanX = gFlcPanY = 0.0f; gFlcZoom = 1.0f;
@@ -6024,7 +6064,7 @@ static void startRun()
     stopRun();
     gSecOpen = true; gSecTab = 0; gSecFocus = 1;
     gOutLines.clear(); gOutInput.clear(); gOutScroll = 0; gOutScrollAnim = 0.0; gOutAutoScroll = true; gOutFollowBottom = true; gOutSel = {};
-    if (gPipeCSInit) { EnterCriticalSection(&gPipeCS); gOutPending.clear(); LeaveCriticalSection(&gPipeCS); }
+    if (gPipeCSInit) { EnterCriticalSection(&gPipeCS); gOutPending.clear(); gOutTruncNoted = false; LeaveCriticalSection(&gPipeCS); }
     uint64_t gen = 0;
     if (gPipeCSInit)
     {
@@ -6079,19 +6119,15 @@ static void startRun()
     std::wstring cmakeRoot = findCMakeRoot(ed.path);
     bool isCmake = !cmakeRoot.empty() && !tempSrc;
     std::wstring cmakeExe = isCmake ? findCMake() : L"";
+    bool autoSyncCmake = false;
     if (isCmake)
     {
         cwd = cmakeRoot;
-        if (isCatppManagedCmake(joinPath(cmakeRoot, L"CMakeLists.txt")))
-        {
-            std::wstring syncMsg;
-            if (syncAutoCMake(cmakeRoot, false, syncMsg) && !syncMsg.empty())
-                appendPipeUtf8(false, "[auto-cmake] " + toUtf8(syncMsg) + "\n");
-        }
+        autoSyncCmake = isCatppManagedCmake(joinPath(cmakeRoot, L"CMakeLists.txt"));
     }
     gLastRunCwd = cwd;
     gLastRunBuildDir = isCmake ? joinPath(cmakeRoot, L"build") : L"";
-    RunJob *job = new RunJob{srcPath, exePath, gCompilerPath, gSet.compFlags, cwd, cmakeExe, cmakeRoot, gen, tempSrc, isCmake};
+    RunJob *job = new RunJob{srcPath, exePath, gCompilerPath, gSet.compFlags, cwd, cmakeExe, cmakeRoot, gen, tempSrc, isCmake, autoSyncCmake};
     HANDLE ht = CreateThread(NULL, 0, runWorkerProc, job, 0, NULL);
     if (ht) CloseHandle(ht);
     else
@@ -6227,7 +6263,7 @@ static constexpr std::wstring_view RC_KW[] = {
     L"MENU", L"MENUITEM", L"POPUP", L"PRODUCTVERSION", L"PUSHBUTTON", L"RADIOBUTTON",
     L"RCDATA", L"RTEXT", L"SEPARATOR", L"STRINGTABLE", L"STYLE", L"VALUE", L"VERSIONINFO"
 };
-static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const ThemeColors &t, int clipLeft, int clipRight, Lang lang)
+static void drawScriptLine(HDC dc, std::wstring_view ln, int x0, int y, const ThemeColors &t, int clipLeft, int clipRight, Lang lang)
 {
     int x = x0;
     size_t i = 0, n = ln.size();
@@ -6529,7 +6565,7 @@ static void drawScriptLine(HDC dc, const std::wstring &ln, int x0, int y, const 
         i++;
     }
 }
-static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, const ThemeColors &t, bool &inBlockComment, int clipLeft, int clipRight, Lang lang = LANG_CPP, LineLexState *ioRaw = NULL, int rawRow = -1, int rowTopPx = -1)
+static void drawHighlightedLine(HDC dc, std::wstring_view ln, int x0, int y, const ThemeColors &t, bool &inBlockComment, int clipLeft, int clipRight, Lang lang = LANG_CPP, LineLexState *ioRaw = NULL, int rawRow = -1, int rowTopPx = -1)
 {
     int x = x0;
     size_t i = 0, n = ln.size();
@@ -6559,7 +6595,7 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
             int by1 = (rowTopPx >= 0) ? (rowTopPx + gLineH) : (y + std::max(gCaretH, gLineH));
             if (bx1 > bx0) fillRectFast(dc, RECT{bx0, by0, bx1, by1}, blendRgb(t.bgEditor, t.string, 0.065f));
             ThemeColors rt = makeRawCodeTheme(t);
-            std::wstring sub = ln.substr(a, b - a);
+            std::wstring_view sub = ln.substr(a, b - a);
             if (usesCBlockComments(rLang)) drawHighlightedLine(dc, sub, x, y, rt, ioRawBlk, clipLeft, clipRight, rLang);
             else drawScriptLine(dc, sub, x, y, rt, clipLeft, clipRight, rLang);
         }
@@ -6628,13 +6664,15 @@ static void drawHighlightedLine(HDC dc, const std::wstring &ln, int x0, int y, c
             if (isRawStringStart(ln, i, dm, bs))
             {
                 bool isSvg = false;
-                Lang rl = (rawRow >= 0 && rawRow < (int)ed.lines.size())
-                              ? detectRawLang(dm, ed.lines, (size_t)rawRow, bs, isSvg)
-                              : detectRawLangSeg(dm, &ln, NULL, 0, bs, isSvg);
-                emit(i, bs, t.string);
                 size_t endR = findRawStringEnd(ln, bs, dm);
+                Lang rl = (endR == std::wstring_view::npos && rawRow >= 0 && rawRow < (int)ed.rawOpenLang.size() && ed.rawOpenLang[rawRow] != 255)
+                              ? (Lang)ed.rawOpenLang[rawRow]
+                              : ((rawRow >= 0 && rawRow < (int)ed.lines.size())
+                                     ? detectRawLang(dm, ed.lines, (size_t)rawRow, bs, isSvg)
+                                     : detectRawLangSeg(dm, &ln, NULL, 0, bs, isSvg));
+                emit(i, bs, t.string);
                 bool rBlk = false;
-                if (endR == std::wstring::npos)
+                if (endR == std::wstring_view::npos)
                 {
                     emitRawSpan(bs, n, rl, rBlk);
                     return;
@@ -11119,7 +11157,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             else if (gPrevToggleAlpha != tgtA) { gPrevToggleAlpha = tgtA; otherAnim = true; needPaint = true; }
         }
         // Auto-reload Markdown/SVG from disk every ~0.5s when clean and viewing Preview
-        if (hasDocPreview() && gDocPreview && !ed.path.empty() && !ed.dirty && (now - gLastAutoReloadSec) >= 0.5)
+        if (!IsIconic(h) && hasDocPreview() && gDocPreview && !ed.path.empty() && !ed.dirty && (now - gLastAutoReloadSec) >= 0.5)
         {
             gLastAutoReloadSec = now;
             ULONGLONG mt = fileMtime(ed.path);
