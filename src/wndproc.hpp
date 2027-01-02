@@ -1309,14 +1309,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                         InvalidateRect(h, NULL, FALSE);
                         return 0;
                     }
-                    if (hit.second == 31)
+                    if (hit.second == 31 || hit.second == 33)
                     {
                         commitSettingsEdits();
-                        gSetSliderDrag = 31;
-                        const RECT &tr = gSliderRc[0];
+                        gSetSliderDrag = hit.second;
+                        const RECT &tr = gSliderRc[hit.second == 31 ? 0 : 1];
                         int padK = dpx(6);
                         double frac = std::clamp((double)(mx - (tr.left + padK)) / std::max(1, (int)(tr.right - tr.left) - padK * 2), 0.0, 1.0);
-                        gSet.haloUiPct = std::clamp((int)lround(frac * 40.0) * 5, 0, 200);
+                        int val = std::clamp((int)lround(frac * 40.0) * 5, 0, 200);
+                        if (hit.second == 31) gSet.haloUiPct = val;
+                        else gSet.haloCodePct = val;
                         SetCapture(h);
                         InvalidateRect(h, NULL, FALSE);
                         return 0;
@@ -1660,13 +1662,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (TrackMouseEvent(&tme)) gMouseTrack = true;
         }
         int mx = GET_X_LPARAM(l), my = GET_Y_LPARAM(l);
-        if (gSetSliderDrag == 31)
+        if (gSetSliderDrag == 31 || gSetSliderDrag == 33)
         {
-            const RECT &tr = gSliderRc[0];
+            const RECT &tr = gSliderRc[gSetSliderDrag == 31 ? 0 : 1];
             int padK = dpx(6);
             double frac = std::clamp((double)(mx - (tr.left + padK)) / std::max(1, (int)(tr.right - tr.left) - padK * 2), 0.0, 1.0);
             int val = std::clamp((int)lround(frac * 40.0) * 5, 0, 200);
-            if (gSet.haloUiPct != val) { gSet.haloUiPct = val; InvalidateRect(h, NULL, FALSE); }
+            int &tgt = (gSetSliderDrag == 31) ? gSet.haloUiPct : gSet.haloCodePct;
+            if (tgt != val) { tgt = val; InvalidateRect(h, NULL, FALSE); }
             return 0;
         }
         if (gSvgPanning)

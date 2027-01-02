@@ -164,6 +164,7 @@ struct Settings
     bool haloMode = false;
     bool haloNoise = false;
     int haloUiPct = 100;    // 0..200
+    int haloCodePct = 100;  // 0..200
     int keymap = 0;         // 0=CatPP .. 7=Brackets
     int expSide = 0;        // 0=left, 1=right
     int expW = 240;         // logical px
@@ -187,8 +188,8 @@ static std::wstring gCompEditBuf;
 static bool gFlagsEditing = false;
 static std::wstring gFlagsEditBuf;
 static int gSetHover = -1;
-static int gSetSliderDrag = 0; // 0=none, 31=ui glow
-static RECT gSliderRc[1]{};
+static int gSetSliderDrag = 0; // 0=none, 31=ui glow, 33=code glow
+static RECT gSliderRc[2]{};
 static int gSetDrop = 0;            // 0=none, 1=theme dropdown, 2=keymap dropdown
 static int gSetDropHover = -1;
 static int gThemeSubGroup = -1;     // THEME_GROUPS index whose variant submenu is open
@@ -230,7 +231,7 @@ struct EdCacheKey
     bool wordWrap = false, lineHl = false, indentGuides = false, bracketMatch = false;
     bool haloMode = false, haloNoise = false, isBin = false, isImg = false, flcSrc = false, docPrev = false, findOpen = false;
     void *prevImg = NULL;
-    int panX = 0, panY = 0, zoomI = 0, mdScroll = 0;
+    int panX = 0, panY = 0, zoomI = 0, mdScroll = 0, haloCodePct = 100;
     std::wstring path, findQ;
     bool operator==(const EdCacheKey &o) const
     {
@@ -246,7 +247,7 @@ struct EdCacheKey
                bracketMatch == o.bracketMatch && haloMode == o.haloMode && haloNoise == o.haloNoise &&
                isBin == o.isBin && isImg == o.isImg && flcSrc == o.flcSrc && docPrev == o.docPrev && findOpen == o.findOpen &&
                prevImg == o.prevImg && panX == o.panX && panY == o.panY && zoomI == o.zoomI && mdScroll == o.mdScroll &&
-               path == o.path && findQ == o.findQ;
+               haloCodePct == o.haloCodePct && path == o.path && findQ == o.findQ;
     }
 };
 static EdCacheKey gEdCacheKey;

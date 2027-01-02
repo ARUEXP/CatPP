@@ -226,7 +226,7 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
     int gw = (x1 - x0 + 3) / 4, gh = (y1 - y0 + 3) / 4;
     static std::vector<uint16_t> combI;
     bool synth = isSynthwaveTheme();
-    bool doHalo = ((synth || (gSet.haloMode && !isLightEditor())) && gw > 2 && gh > 2);
+    bool doHalo = ((synth || (gSet.haloMode && !isLightEditor())) && gSet.haloCodePct > 0 && gw > 2 && gh > 2);
     if (doHalo)
     {
         static std::vector<float> seed, tmp, inner1, inner2, outer1, outer2;
@@ -281,7 +281,7 @@ static void applyHaloPass(uint32_t *bits, int bw, int bh, int x0, int y0, int x1
             boxBlurRGB(inner1, tmp, inner2, gw, gh, 2);
             boxBlurRGB(seed, tmp, outer1, gw, gh, 5);
             boxBlurRGB(outer1, tmp, outer2, gw, gh, 5);
-            float codeScale = synth ? 0.65f : 0.50f;
+            float codeScale = (synth ? 0.65f : 0.50f) * (gSet.haloCodePct / 100.0f);
             float kIn = (synth ? 1.25f : (darkFilm ? 1.15f : 0.90f)) * codeScale * 16.0f;
             float kOut = (synth ? 1.45f : (darkFilm ? 1.25f : 0.95f)) * codeScale * 16.0f;
             for (size_t i = 0; i < cnt; i++)
@@ -636,7 +636,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         isSvgDoc() ? (int)lroundf(gSvgPanX) : (int)lroundf(gFlcPanX),
         isSvgDoc() ? (int)lroundf(gSvgPanY) : (int)lroundf(gFlcPanY),
         isSvgDoc() ? (int)lroundf(gSvgZoom * 1000.0f) : (int)lroundf(gFlcZoom * 1000.0f),
-        (int)lround(gMdScrollAnim),
+        (int)lround(gMdScrollAnim), gSet.haloCodePct,
         ed.path, gFindOpen ? gFindQuery : std::wstring()
     };
     bool edCacheHit = (ecW > 0 && ecH > 0 && gEdCacheValid && gEdCacheW == ecW && gEdCacheH == ecH && gEdCacheKey == ck);
@@ -700,8 +700,8 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     {
         int scrollDy = ck.scrollY - gEdCacheKey.scrollY;
         bool canShift = (ecW > 0 && ecH > 0 && gEdCacheValid && gEdCacheW == ecW && gEdCacheH == ecH &&
-                         !ed.isBinary && !flcCanvasMode && !docPreviewMode && gEdCacheKey.sameExceptScrollY(ck) &&
-                         scrollDy != 0 && abs(scrollDy) < ecH - dpx(32));
+                         !ed.isBinary && !flcCanvasMode && !docPreviewMode && !gSet.haloMode && !isSynthwaveTheme() &&
+                         gEdCacheKey.sameExceptScrollY(ck) && scrollDy != 0 && abs(scrollDy) < ecH - dpx(32));
         int drawY0 = ecY, drawY1 = ecY + ecH;
         if (canShift)
         {
@@ -1946,8 +1946,9 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     if (gShortcutsOpen)
     {
         const KeymapDef &km = KM();
-        int pw = std::min(dpx(660), w - dpx(40)), ph = std::min(dpx(430), std::max(dpx(200), h - dpx(24)));
-        int px = (w - pw) / 2, py = (h - ph) / 2;
+        int topLim = topBarH() + dpx(8), botLim = std::max(topLim + dpx(120), h - dpx(8));
+        int pw = std::min(dpx(660), w - dpx(40)), ph = std::min(dpx(430), botLim - topLim);
+        int px = (w - pw) / 2, py = std::clamp((h - ph) / 2, topLim, std::max(topLim, botLim - ph));
         gShortcutsRc = {px, py, px + pw, py + ph};
         drawShadow(dc, gShortcutsRc, dpx(10));
         roundFill(dc, gShortcutsRc, dpx(10), t.bgPanel, t.border);
@@ -1989,20 +1990,24 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     gSetDropBtnRc[0] = gSetDropBtnRc[1] = gSetDropRc = gThemeSubRc = {};
     if (gSettingsOpen)
     {
+        int topLim = topBarH() + dpx(8), botLim = std::max(topLim + dpx(160), h - dpx(8));
+        int availH = botLim - topLim;
         int pw = std::min(dpx(640), w - dpx(40));
-        int ph = std::min(dpx(584), std::max(dpx(260), h - dpx(24)));
-        int px = (w - pw) / 2, py = (h - ph) / 2;
+        int ph = std::min(dpx(604), availH);
+        int px = (w - pw) / 2, py = std::clamp((h - ph) / 2, topLim, std::max(topLim, botLim - ph));
         gSetPanelRc = {px, py, px + pw, py + ph};
         drawShadow(dc, gSetPanelRc, dpx(10));
         roundFill(dc, gSetPanelRc, dpx(10), t.bgPanel, t.border);
 
+        int hdrH = std::clamp(ph / 16, dpx(28), dpx(38));
         SelectObject(dc, gFontBold);
         SetTextColor(dc, t.text);
-        RECT hr{px + dpx(20), py + dpx(12), px + pw - dpx(20), py + dpx(36)};
+        RECT hr{px + dpx(20), py + dpx(8), px + pw - dpx(20), py + hdrH};
         DrawTextW(dc, L"Settings  (Ctrl+,)", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         SelectObject(dc, gFontUI);
-        int ry = py + dpx(44), rh = dpx(30);
+        int rh = std::clamp((ph - hdrH - dpx(98)) / 15, dpx(20), dpx(30));
+        int ry = py + hdrH + dpx(4);
         auto drawRow = [&](const wchar_t *label, const wchar_t *btnTxt, int id, bool active, bool disabled = false) {
             SetTextColor(dc, t.text);
             RECT lr{px + dpx(20), ry, px + pw - dpx(195), ry + rh};
@@ -2156,20 +2161,23 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         drawRow(L"Word Wrap", gSet.wordWrap ? L"On" : L"Off", 13, gSet.wordWrap);
         drawRow(L"Halo Glow", isSynthwaveTheme() ? L"Built-in" : (gSet.haloMode ? L"On" : L"Off"), 14, gSet.haloMode && !isSynthwaveTheme(), isSynthwaveTheme());
         drawSlider(L"UI Glow", gSet.haloUiPct, 0, 200, L"%", 31, 0);
+        drawSlider(L"Code Glow", gSet.haloCodePct, 0, 200, L"%", 33, 1);
         drawRow(L"Film Noise", gSet.haloNoise ? L"On" : L"Off", 15, gSet.haloNoise);
         drawRow(L"Auto-Close Pairs", gSet.autoClose ? L"On" : L"Off", 5, gSet.autoClose);
         drawRow(L"Line Highlight", gSet.lineHl ? L"On" : L"Off", 6, gSet.lineHl);
         drawRow(L"Indent Guides", gSet.indentGuides ? L"On" : L"Off", 7, gSet.indentGuides);
         drawRow(L"Bracket Match", gSet.bracketMatch ? L"On" : L"Off", 8, gSet.bracketMatch);
 
-        // Editable Compiler path & flags rows with notched floating labels
-        ry += dpx(12);
-        RECT cb{px + dpx(20), ry, px + pw - dpx(20), ry + dpx(36)};
+        // Editable Compiler path & flags rows with notched floating labels (fit dynamically in ph)
+        int inH = std::clamp((ph - (ry - py) - dpx(24)) / 2, dpx(26), dpx(34));
+        int inGap = std::clamp((ph - (ry - py) - 2 * inH - dpx(8)) / 2, dpx(8), dpx(14));
+        ry += std::max(dpx(6), inGap - dpx(2));
+        RECT cb{px + dpx(20), ry, px + pw - dpx(20), ry + inH};
         std::wstring showC = gCompEditing ? gCompEditBuf : (gSet.compiler.empty() ? gCompilerPath : gSet.compiler);
         drawNotchedInput(dc, cb, L"Compiler (auto / g++.exe)", showC, gCompEditing, t.bgPanel, t, 4);
         gSetHits.push_back({cb, 12});
-        ry += dpx(50);
-        RECT fb{px + dpx(20), ry, px + pw - dpx(20), ry + dpx(36)};
+        ry += inH + inGap;
+        RECT fb{px + dpx(20), ry, px + pw - dpx(20), ry + inH};
         std::wstring showF = gFlagsEditing ? gFlagsEditBuf : (gSet.compFlags.empty() ? L"-O2" : gSet.compFlags);
         drawNotchedInput(dc, fb, L"Compiler flags (default: -O2)", showF, gFlagsEditing, t.bgPanel, t, 9);
         gSetHits.push_back({fb, 32});
@@ -2520,8 +2528,9 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     gPickHits.clear(); gPickQuickPaths.clear(); gPickCrumbPaths.clear();
     if (gPickOpen)
     {
-        int pw = std::min(dpx(660), w - dpx(48)), ph = std::min(dpx(476), h - dpx(72));
-        int px = (w - pw) / 2, py = (h - ph) / 2;
+        int topLim = topBarH() + dpx(8), botLim = std::max(topLim + dpx(160), h - dpx(8));
+        int pw = std::min(dpx(660), w - dpx(48)), ph = std::min(dpx(476), botLim - topLim);
+        int px = (w - pw) / 2, py = std::clamp((h - ph) / 2, topLim, std::max(topLim, botLim - ph));
         gPickRc = {px, py, px + pw, py + ph};
         drawShadow(dc, gPickRc, dpx(12));
         roundFill(dc, gPickRc, dpx(12), t.bgPanel, t.border);
@@ -2702,8 +2711,9 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
 
     if (gQuickOpen)
     {
-        int pw = std::min(dpx(560), w - dpx(48)), ph = std::min(dpx(380), h - dpx(80));
-        int px = (w - pw) / 2, py = std::max(topBarH() + dpx(18), (h - ph) / 3);
+        int topLim = topBarH() + dpx(8), botLim = std::max(topLim + dpx(140), h - dpx(8));
+        int pw = std::min(dpx(560), w - dpx(48)), ph = std::min(dpx(380), botLim - topLim);
+        int px = (w - pw) / 2, py = std::clamp((h - ph) / 3, topLim, std::max(topLim, botLim - ph));
         gQuickRc = {px, py, px + pw, py + ph};
         drawShadow(dc, gQuickRc, dpx(10));
         roundFill(dc, gQuickRc, dpx(10), t.bgPanel, t.border);

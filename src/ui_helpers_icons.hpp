@@ -308,6 +308,7 @@ static void saveSettings()
         << "haloMode=" << (gSet.haloMode ? 1 : 0) << "\n"
         << "haloNoise=" << (gSet.haloNoise ? 1 : 0) << "\n"
         << "haloUiPct=" << gSet.haloUiPct << "\n"
+        << "haloCodePct=" << gSet.haloCodePct << "\n"
         << "keymap=" << gSet.keymap << "\n"
         << "expSide=" << gSet.expSide << "\n"
         << "expW=" << gSet.expW << "\n"
@@ -355,6 +356,7 @@ static void loadSettings()
         else if (validInt && k == "haloMode") gSet.haloMode = (iv != 0);
         else if (validInt && k == "haloNoise") gSet.haloNoise = (iv != 0);
         else if (validInt && k == "haloUiPct" && iv >= 0 && iv <= 200) gSet.haloUiPct = iv;
+        else if (validInt && k == "haloCodePct" && iv >= 0 && iv <= 200) gSet.haloCodePct = iv;
         else if (validInt && k == "expSide" && (iv == 0 || iv == 1)) gSet.expSide = iv;
         else if (validInt && k == "expW" && iv >= 140 && iv <= 480) gSet.expW = iv;
         else if (validInt && k == "secDock" && iv >= 0 && iv <= 3) gSet.secDock = iv;
