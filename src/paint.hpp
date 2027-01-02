@@ -2416,7 +2416,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         {
             struct MItem { const wchar_t *label, *key; };
             const KeymapDef &km = KM();
-            const MItem fItems[] = {{L"New", L"Ctrl+N"}, {L"New Session", L""}, {L"Open File", L"Ctrl+O"}, {L"Open Folder", L"Ctrl+Shift+O"}, {L"Quick Switch", km.quickOpen.label}, {L"Save", L"Ctrl+S"}, {L"Setup OpenGL...", L""}, {L"Sync CMakeLists.txt", L""}, {L"Generate Solution...", L""}, {L"Build Solution", L"Ctrl+Shift+B"}, {L"Start Menu...", L""}, {L"Tools & Dependencies...", L""}, {L"Settings...", km.settings.label}, {L"Exit", L""}};
+            const MItem fItems[] = {{L"New", L"Ctrl+N"}, {L"New Session", L""}, {L"Open File", L"Ctrl+O"}, {L"Open Folder", L"Ctrl+Shift+O"}, {L"Quick Switch", km.quickOpen.label}, {L"Save", L"Ctrl+S"}, {L"Setup OpenGL...", L""}, {L"Sync CMakeLists.txt", L""}, {L"Generate Solution...", L""}, {L"Build Solution", L"Ctrl+Shift+B"}, {L"New Project...", L""}, {L"Tools & Dependencies...", L""}, {L"Settings...", km.settings.label}, {L"Exit", L""}};
             const MItem eItems[] = {{L"Undo", L"Ctrl+Z"}, {L"Redo", L"Ctrl+Y"}, {L"Find", km.find.label}, {L"Replace", km.replace.label}, {L"Go to Line", km.gotoLine.label}, {L"Comment", km.comment.label}};
             const MItem vItems[] = {{L"Explorer", km.explorer.label}, {L"Secondary Panel", km.panel.label}, {L"Run", km.run.label}, {L"Shortcuts", L"Ctrl+K"}, {L"Cycle Theme", L"Ctrl+T"}, {L"Zoom In", L"Ctrl++"}, {L"Zoom Out", L"Ctrl+-"}, {L"Reset Zoom", L"Ctrl+0"}};
             const MItem *items = (gMenuOpen == 0) ? fItems : (gMenuOpen == 1 ? eItems : vItems);
@@ -2436,7 +2436,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 if (gMenuHover == i) roundFill(dc, ir, dpx(4), t.selBg);
                 RECT itr{ir.left + dpx(8), ir.top, ir.right - dpx(8), ir.bottom};
                 SetTextColor(dc, gMenuHover == i ? selTextCol() : t.text);
-                DrawTextW(dc, items[i].label, -1, &itr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawTextW(dc, items[i].label, -1, &itr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
                 if (items[i].key[0])
                 {
                     SetTextColor(dc, gMenuHover == i ? selMutedCol() : t.muted);
