@@ -268,6 +268,48 @@ static bool isCloseDelim(wchar_t c) { return c == L')' || c == L']' || c == L'}'
 
 static bool findMatchingBracket(Pos from, Pos &outA, Pos &outB)
 {
+    bool hasLex = (ed.blockCacheValid && ed.lexAt.size() == ed.lines.size());
+    auto isCodeChar = [&](int row, int col) -> bool {
+        if (row < 0 || row >= (int)ed.lines.size()) return false;
+        const std::wstring &ln = ed.lines[row];
+        if (col < 0 || col >= (int)ln.size()) return false;
+        if (ln.size() > 8000) return true;
+        if (hasLex && ed.lexAt[row].rawDelimId >= 0) return false;
+        bool blk = (hasLex && ed.lexAt[row].inBlock != 0);
+        wchar_t qs = (hasLex && ed.lexAt[row].inTemplate) ? L'`' : 0;
+        for (int i = 0; i <= col; i++)
+        {
+            wchar_t c = ln[i];
+            if (blk)
+            {
+                if (i == col) return false;
+                if (c == L'*' && i + 1 < (int)ln.size() && ln[i + 1] == L'/') { blk = false; i++; }
+                continue;
+            }
+            if (qs)
+            {
+                if (i == col) return false;
+                if (c == L'\\' && i + 1 < (int)ln.size()) i++;
+                else if (c == qs) qs = 0;
+                continue;
+            }
+            if (ed.lang != LANG_JSON && ed.lang != LANG_CSS && c == L'/' && i + 1 < (int)ln.size() && ln[i + 1] == L'/')
+                return false;
+            if (ed.lang != LANG_JSON && c == L'/' && i + 1 < (int)ln.size() && ln[i + 1] == L'*')
+            {
+                if (i == col) return false;
+                blk = true; i++; continue;
+            }
+            if (ed.lang != LANG_JSON && c == L'\'' && i > 0 && i + 1 < (int)ln.size() && iswalnum(ln[i - 1]) && iswalnum(ln[i + 1]))
+                continue;
+            if (c == L'"' || (ed.lang != LANG_JSON && c == L'\'') || (ed.lang == LANG_JS && c == L'`'))
+            {
+                if (i == col) return false;
+                qs = c; continue;
+            }
+        }
+        return !blk && !qs;
+    };
     auto tryAt = [&](Pos p) -> bool {
         if (p.row < 0 || p.row >= (int)ed.lines.size()) return false;
         const std::wstring &ln = ed.lines[p.row];
@@ -281,13 +323,17 @@ static bool findMatchingBracket(Pos from, Pos &outA, Pos &outB)
         else if (ch == L']') { match = L'['; dir = -1; }
         else if (ch == L'}') { match = L'{'; dir = -1; }
         else return false;
+        if (!isCodeChar(p.row, p.col)) return false;
         int depth = 0;
         Pos q = p;
         for (int steps = 0; steps < 20000; steps++)
         {
             wchar_t c = ed.lines[q.row][q.col];
-            if (c == ch) depth++;
-            else if (c == match && --depth == 0) { outA = p; outB = q; return true; }
+            if ((c == ch || c == match) && isCodeChar(q.row, q.col))
+            {
+                if (c == ch) depth++;
+                else if (--depth == 0) { outA = p; outB = q; return true; }
+            }
             if (dir > 0)
             {
                 if (++q.col >= (int)ed.lines[q.row].size()) { if (++q.row >= (int)ed.lines.size()) break; q.col = 0; }
