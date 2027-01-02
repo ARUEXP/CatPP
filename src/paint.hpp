@@ -644,7 +644,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
     // Caret-only dirty-rect fast path (~1.5 KB BitBlt instead of 4-8 MB full-window redraw when idle!)
     // IMPORTANT: returns BEFORE resetting gEdSbTrack/gEdSbThumb/gFlcToggleRc so scrollbar stays grabbable!
     if (dirtyRc && edCacheHit && !ed.isBinary && !flcCanvasMode && !docPreviewMode && gSecFocus == 0 &&
-        !gPickOpen && !gSettingsOpen && !gShortcutsOpen && !gStartOpen && !gInst.open && !gModal.active && gMenuOpen < 0 && gCtxOpen == 0 &&
+        !gPickOpen && !gSettingsOpen && !gShortcutsOpen && !gProjSetOpen && !gStartOpen && !gInst.open && !gModal.active && gMenuOpen < 0 && gCtxOpen == 0 &&
         !gFindOpen && !gGotoOpen && !ed.acOpen && !anyTextInputActive() && gCaretLeadX >= 0.0f &&
         dirtyRc->right > dirtyRc->left && dirtyRc->bottom > dirtyRc->top &&
         dirtyRc->left >= ecX && dirtyRc->top >= ecY &&
@@ -1581,7 +1581,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             {
                 Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
                 GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, (float)(sbW / 2.0f));
-                SolidBrush sb(sbThumbColor(gSbHover == 2 || gExpSbDrag, false, gExpSbAlpha));
+                SolidBrush sb(sbThumbColor(gSbHover == 2 || gExpSbDrag, isLightTheme(), gExpSbAlpha));
                 sbg.FillPath(&sb, &gp);
             }
         }
@@ -1774,15 +1774,16 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         bool appendNew = showInp && !(gSecTab == 1 && !lines.empty());
         bool focused = (gSecFocus == (gSecTab == 1 ? 2 : 1)) && (GetFocus() == hMain);
         int totalLogical = (int)lines.size() + (appendNew ? 1 : 0);
-        SelectObject(dc, gFontCode);
+        SelectObject(dc, gFontTerm ? gFontTerm : gFontCode);
         static int sAdvFontPt = -1, sAdvDpi = -1;
+        static std::wstring sAdvTermFont;
         static double sAdvVal = 8.0;
-        if (sAdvFontPt != gFontPt || sAdvDpi != gDpi)
+        if (sAdvFontPt != gFontPt || sAdvDpi != gDpi || sAdvTermFont != gSet.termFont)
         {
             SIZE sw{};
             GetTextExtentPoint32W(dc, L"MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM", 64, &sw);
             sAdvVal = (sw.cx > 8) ? (sw.cx / 64.0) : (double)std::max(1, gCharW);
-            sAdvFontPt = gFontPt; sAdvDpi = gDpi;
+            sAdvFontPt = gFontPt; sAdvDpi = gDpi; sAdvTermFont = gSet.termFont;
         }
         double adv = sAdvVal;
         int wrapCols = std::max(8, (int)((bodyRight - bodyLeft - dpx(2)) / adv));
@@ -1985,15 +1986,84 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         applyNoiseRect(gShortcutsRc, dpx(10));
     }
 
+    // Built-in Project Settings modal (project-specific mode & C++ standard)
+    gProjSetHits.clear();
+    if (gProjSetOpen)
+    {
+        int topLim = topBarH() + dpx(8), botLim = std::max(topLim + dpx(180), h - dpx(8));
+        int pw = std::min(dpx(580), w - dpx(32)), ph = std::min(dpx(286), botLim - topLim);
+        int px = (w - pw) / 2, py = std::clamp((h - ph) / 2, topLim, std::max(topLim, botLim - ph));
+        gProjSetRc = {px, py, px + pw, py + ph};
+        drawShadow(dc, gProjSetRc, dpx(12));
+        roundFill(dc, gProjSetRc, dpx(12), t.bgPanel, t.border);
+        int pad = dpx(22), innerW = pw - pad * 2, gap = dpx(8);
+        COLORREF surf = t.bgEditor, onAcc = isLightTheme() ? RGB(255, 255, 255) : t.bgEditor;
+
+        SelectObject(dc, gFontBold); SetTextColor(dc, t.text);
+        RECT hr{px + pad, py + dpx(14), px + pw - pad, py + dpx(38)};
+        DrawTextW(dc, L"Project Settings", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        SelectObject(dc, gFontUI); SetTextColor(dc, t.muted);
+        RECT sub{px + pad, py + dpx(38), px + pw - pad, py + dpx(56)};
+        DrawTextW(dc, gExpRoot.c_str(), -1, &sub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX);
+
+        int yy = py + dpx(66);
+        SetTextColor(dc, t.muted);
+        RECT lbM{px + pad, yy, px + pw - pad, yy + dpx(18)};
+        DrawTextW(dc, L"Project Mode", -1, &lbM, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        yy += dpx(22);
+        static const wchar_t *mNames[6] = {L"C++ (Normal)", L"C++ (CMake)", L"OpenGL (Manual)", L"OpenGL (CMake)", L"OpenGL (VS Light)", L"OpenGL (MS VS)"};
+        int cw = (innerW - gap * 2) / 3;
+        for (int i = 0; i < 6; i++)
+        {
+            int col = i % 3, row = i / 3;
+            RECT br{px + pad + col * (cw + gap), yy + row * dpx(38), px + pad + col * (cw + gap) + cw, yy + row * dpx(38) + dpx(32)};
+            bool sel = (gProjSetMode == i), hov = (gProjSetHover == 10 + i);
+            roundFill(dc, br, dpx(6), sel ? t.accent : (hov ? t.lineHl : surf), sel ? t.accent : t.border);
+            SetTextColor(dc, sel ? onAcc : t.text);
+            DrawTextW(dc, mNames[i], -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            gProjSetHits.push_back({br, 10 + i});
+        }
+        yy += dpx(84);
+        SetTextColor(dc, t.muted);
+        RECT lbS{px + pad, yy, px + pw - pad, yy + dpx(18)};
+        DrawTextW(dc, L"C++ Standard", -1, &lbS, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        yy += dpx(22);
+        static const int stds[3] = {17, 20, 23};
+        static const wchar_t *sNames[3] = {L"C++17", L"C++20", L"C++23"};
+        for (int i = 0; i < 3; i++)
+        {
+            RECT br{px + pad + i * (cw + gap), yy, px + pad + i * (cw + gap) + cw, yy + dpx(32)};
+            bool sel = (gProjSetStd == stds[i]), hov = (gProjSetHover == 20 + i);
+            roundFill(dc, br, dpx(6), sel ? t.accent : (hov ? t.lineHl : surf), sel ? t.accent : t.border);
+            SetTextColor(dc, sel ? onAcc : t.text);
+            DrawTextW(dc, sNames[i], -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            gProjSetHits.push_back({br, 20 + i});
+        }
+        int btnY = py + ph - dpx(46), btnH = dpx(32);
+        RECT applyRc{px + pw - pad - dpx(126), btnY, px + pw - pad, btnY + btnH};
+        RECT cancelRc{applyRc.left - dpx(88), btnY, applyRc.left - dpx(8), btnY + btnH};
+        roundFill(dc, cancelRc, dpx(6), gProjSetHover == 2 ? t.lineHl : surf, t.border);
+        SetTextColor(dc, t.text);
+        DrawTextW(dc, L"Cancel", -1, &cancelRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        roundFill(dc, applyRc, dpx(6), gProjSetHover == 1 ? accentHoverCol() : t.accent, t.accent);
+        SetTextColor(dc, onAcc);
+        DrawTextW(dc, L"Apply & Sync", -1, &applyRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        gProjSetHits.push_back({applyRc, 1});
+        gProjSetHits.push_back({cancelRc, 2});
+        applyNoiseRect(gProjSetRc, dpx(12));
+    }
+
     // Built-in rounded Settings panel (Ctrl+,)
     gSetHits.clear(); gSetDropHits.clear(); gThemeSubHits.clear();
-    gSetDropBtnRc[0] = gSetDropBtnRc[1] = gSetDropRc = gThemeSubRc = {};
+    for (int i = 0; i < 5; i++) gSetDropBtnRc[i] = {};
+    gSetDropRc = gThemeSubRc = {};
     if (gSettingsOpen)
     {
         int topLim = topBarH() + dpx(8), botLim = std::max(topLim + dpx(160), h - dpx(8));
         int availH = botLim - topLim;
         int pw = std::min(dpx(640), w - dpx(40));
-        int ph = std::min(dpx(604), availH);
+        int ph = std::min(dpx(724), availH);
         int px = (w - pw) / 2, py = std::clamp((h - ph) / 2, topLim, std::max(topLim, botLim - ph));
         gSetPanelRc = {px, py, px + pw, py + ph};
         drawShadow(dc, gSetPanelRc, dpx(10));
@@ -2006,7 +2076,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         DrawTextW(dc, L"Settings  (Ctrl+,)", -1, &hr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         SelectObject(dc, gFontUI);
-        int rh = std::clamp((ph - hdrH - dpx(98)) / 15, dpx(20), dpx(30));
+        int rh = std::clamp((ph - hdrH - dpx(108)) / 19, dpx(20), dpx(30));
         int ry = py + hdrH + dpx(4);
         auto drawRow = [&](const wchar_t *label, const wchar_t *btnTxt, int id, bool active, bool disabled = false) {
             SetTextColor(dc, t.text);
@@ -2152,7 +2222,11 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             ry += rh;
         };
         drawDropBtn(L"Theme", themeDisplayLabel(gThemeIdx), 40, 0);
+        drawRow(L"Theme Layout", gSet.themeLayout ? L"On" : L"Off", 16, gSet.themeLayout);
         drawDropBtn(L"Keymap", KM().name, 41, 1);
+        drawDropBtn(L"UI Font", gSet.uiFont, 42, 2);
+        drawDropBtn(L"Code Font", gSet.codeFont, 43, 3);
+        drawDropBtn(L"Terminal Font", gSet.termFont, 44, 4);
         drawStepper(L"Font Size", std::to_wstring(gFontPt) + L" pt", 2, 3);
         drawRow(L"Tab Size", gSet.tabSize == 2 ? L"2 spaces" : L"4 spaces", 4, false);
         drawStepper(L"Line Height", std::to_wstring(gSet.lineHeightPct) + L"%", 9, 11);
@@ -2183,32 +2257,39 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         gSetHits.push_back({fb, 32});
         applyNoiseRect(gSetPanelRc, dpx(10));
 
-        // Theme / Keymap floating dropdowns (+ side variant submenu for theme groups)
-        if (gSetDrop == 1 || gSetDrop == 2)
+        // Theme / Keymap / Font floating dropdowns (+ side variant submenu for theme groups)
+        if (gSetDrop >= 1 && gSetDrop <= 5)
         {
             bool isTheme = (gSetDrop == 1);
-            const RECT &anchor = gSetDropBtnRc[isTheme ? 0 : 1];
-            int cnt = isTheme ? kNumThemeGroups : kNumKeymaps;
-            int drh = dpx(26), dw = anchor.right - anchor.left, dh = cnt * drh + dpx(8);
+            bool isKeymap = (gSetDrop == 2);
+            const auto &fontList = (gSetDrop == 3) ? gUiFonts : gCodeFonts;
+            const RECT &anchor = gSetDropBtnRc[gSetDrop - 1];
+            int cnt = isTheme ? kNumThemeGroups : (isKeymap ? kNumKeymaps : (int)fontList.size());
+            int drh = dpx(24), dw = anchor.right - anchor.left, maxDh = std::max(dpx(60), h - topBarH() - dpx(16));
+            int dh = std::min(maxDh, cnt * drh + dpx(8));
             int dx = anchor.left, dy = anchor.bottom + dpx(4);
             if (dy + dh > h - dpx(8)) dy = std::max(topBarH() + dpx(4), (int)anchor.top - dh - dpx(4));
             gSetDropRc = {dx, dy, dx + dw, dy + dh};
             drawShadow(dc, gSetDropRc, dpx(7));
             roundFill(dc, gSetDropRc, dpx(7), t.bgPanel, t.border);
+            if (!gRowClipRgn) gRowClipRgn = CreateRectRgn(0, 0, 1, 1);
+            SetRectRgn(gRowClipRgn, dx + 1, dy + 1, dx + dw - 1, dy + dh - 1);
+            SelectClipRgn(dc, gRowClipRgn);
             SelectObject(dc, gFontUI);
             int curGrp = themeGroupOf(gThemeIdx);
             int subAnchorY = dy;
+            const std::wstring &curFont = (gSetDrop == 3) ? gSet.uiFont : ((gSetDrop == 4) ? gSet.codeFont : gSet.termFont);
             for (int i = 0; i < cnt; i++)
             {
                 RECT ir{dx + dpx(4), dy + dpx(4) + i * drh, dx + dw - dpx(4), dy + dpx(4) + (i + 1) * drh};
                 bool hov = (gSetDropHover == i) || (isTheme && gThemeSubGroup == i);
-                bool sel = isTheme ? (curGrp == i) : (gSet.keymap == i);
+                bool sel = isTheme ? (curGrp == i) : (isKeymap ? (gSet.keymap == i) : (_wcsicmp(curFont.c_str(), fontList[i].c_str()) == 0));
                 if (hov) roundFill(dc, ir, dpx(4), t.selBg);
                 else if (sel) roundFill(dc, ir, dpx(4), t.lineHl);
                 RECT itr{ir.left + dpx(8), ir.top, ir.right - dpx(20), ir.bottom};
                 SetTextColor(dc, hov ? selTextCol() : (sel ? t.accent : t.text));
-                const wchar_t *lbl = isTheme ? THEME_GROUPS[i].label : KEYMAPS[i].name;
-                DrawTextW(dc, lbl, -1, &itr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                const wchar_t *lbl = isTheme ? THEME_GROUPS[i].label : (isKeymap ? KEYMAPS[i].name : fontList[i].c_str());
+                DrawTextW(dc, lbl, -1, &itr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                 if (isTheme && THEME_GROUPS[i].count > 1)
                 {
                     drawChevron(dc, (float)(ir.right - dpx(9)), (float)((ir.top + ir.bottom) / 2), (float)dpx(3) + 0.5f, false, hov ? selMutedCol() : t.muted);
@@ -2222,6 +2303,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                 }
                 gSetDropHits.push_back({ir, i});
             }
+            SelectClipRgn(dc, NULL);
             applyNoiseRect(gSetDropRc, dpx(7));
 
             // Side variant submenu for One Dark / Monokai / Catppuccin
@@ -2265,6 +2347,83 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         int th = topBarH();
         RECT tr{0, 0, w, th};
         fillRectFast(dc, tr, t.bgWindow);
+        if (isJetBrainsTheme())
+        {
+            // Floating animated acrylic liquid color orbs (subtle cobalt / teal / violet wash)
+            Graphics jg(dc);
+            jg.SetSmoothingMode(SmoothingModeAntiAlias);
+            jg.SetClip(Rect(0, 0, w, th));
+            double tm = nowSec();
+            bool lt = isLightTheme();
+            BYTE aMax = lt ? 54 : 68;
+            auto drawOrb = [&](float cx, float cy, float rx, float ry, BYTE cr, BYTE cg, BYTE cb) {
+                GraphicsPath gp;
+                gp.AddEllipse(cx - rx, cy - ry, rx * 2.0f, ry * 2.0f);
+                PathGradientBrush pgb(&gp);
+                pgb.SetCenterColor(Color(aMax, cr, cg, cb));
+                Color sur[1] = {Color(0, cr, cg, cb)};
+                int cnt = 1;
+                pgb.SetSurroundColors(sur, &cnt);
+                jg.FillPath(&pgb, &gp);
+            };
+            float p1 = (float)(0.5 + 0.5 * sin(tm * 0.38));
+            float p2 = (float)(0.5 + 0.5 * cos(tm * 0.27));
+            drawOrb((float)(w * (0.18 + 0.14 * sin(tm * 0.23))), (float)(th * (0.5 + 0.25 * cos(tm * 0.31))), (float)dpx(220), (float)(th * 2.2f),
+                    (BYTE)(53 + (int)(28 * p1)), (BYTE)(116 + (int)(54 * p2)), 240);
+            drawOrb((float)(w * (0.56 + 0.18 * cos(tm * 0.19))), (float)(th * (0.4 + 0.28 * sin(tm * 0.29))), (float)dpx(250), (float)(th * 2.3f),
+                    (BYTE)(42 + (int)(44 * p2)), (BYTE)(172 + (int)(32 * p1)), (BYTE)(184 + (int)(48 * p1)));
+            drawOrb((float)(w * (0.86 + 0.10 * sin(tm * 0.31))), (float)(th * (0.6 - 0.25 * cos(tm * 0.21))), (float)dpx(200), (float)(th * 2.0f),
+                    (BYTE)(132 + (int)(48 * p1)), (BYTE)(96 + (int)(36 * p2)), 244);
+        }
+        if (gSet.themeLayout && isWinGlassTheme())
+        {
+            Graphics gg(dc);
+            if (isWin7Theme())
+            {
+                // Authentic bright icy-blue Windows 7 Aero Glass with diagonal specular streaks
+                LinearGradientBrush base(Point(0, 0), Point(0, th),
+                                         Color(165, 224, 240, 255),
+                                         Color(80, 170, 206, 240));
+                gg.FillRectangle(&base, 0, 0, w, th);
+                LinearGradientBrush sheen(Point(0, 0), Point(0, th / 2 + 2),
+                                          Color(135, 255, 255, 255),
+                                          Color(25, 255, 255, 255));
+                gg.FillRectangle(&sheen, 0, 0, w, th / 2 + 1);
+                // Soft diagonal Aero glass reflection bands
+                SolidBrush streak(Color(38, 255, 255, 255));
+                for (int sx = w / 6; sx < w; sx += dpx(220))
+                {
+                    PointF poly[4] = {
+                        PointF((float)sx, 0.0f),
+                        PointF((float)(sx + dpx(46)), 0.0f),
+                        PointF((float)(sx + dpx(20)), (float)th),
+                        PointF((float)(sx - dpx(26)), (float)th)
+                    };
+                    gg.FillPolygon(&streak, poly, 4);
+                }
+                Pen rim(Color(180, 255, 255, 255), 1.0f);
+                gg.DrawLine(&rim, 0.0f, 0.5f, (float)w, 0.5f);
+                Pen botRim(Color(140, 110, 152, 196), 1.0f);
+                gg.DrawLine(&botRim, 0.0f, (float)th - 0.5f, (float)w, (float)th - 0.5f);
+            }
+            else
+            {
+                // Darker Vista glass sheen
+                LinearGradientBrush sheen(Point(0, 0), Point(0, th),
+                                          Color(48, 210, 232, 255),
+                                          Color(8, 90, 130, 180));
+                gg.FillRectangle(&sheen, 0, 0, w, th / 2 + 1);
+                Pen hi(Color(60, 255, 255, 255), 1.0f);
+                gg.DrawLine(&hi, 0.0f, 0.5f, (float)w, 0.5f);
+            }
+        }
+        else if (gSet.themeLayout && isWin98Theme())
+        {
+            HPEN pW = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
+            HGDIOBJ op = SelectObject(dc, pW);
+            MoveToEx(dc, 0, 0, NULL); LineTo(dc, w, 0);
+            SelectObject(dc, op); DeleteObject(pW);
+        }
 
         // Shared smooth sliding pill strictly for top-left (File/Edit/View)
         auto drawSlide = [&](const SlideBox &sb) {
@@ -2416,11 +2575,11 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
         {
             struct MItem { const wchar_t *label, *key; };
             const KeymapDef &km = KM();
-            const MItem fItems[] = {{L"New", L"Ctrl+N"}, {L"New Session", L""}, {L"Open File", L"Ctrl+O"}, {L"Open Folder", L"Ctrl+Shift+O"}, {L"Quick Switch", km.quickOpen.label}, {L"Save", L"Ctrl+S"}, {L"Setup OpenGL...", L""}, {L"Sync CMakeLists.txt", L""}, {L"Generate Solution...", L""}, {L"Build Solution", L"Ctrl+Shift+B"}, {L"New Project...", L""}, {L"Tools & Dependencies...", L""}, {L"Settings...", km.settings.label}, {L"Exit", L""}};
+            const MItem fItems[] = {{L"New", L"Ctrl+N"}, {L"New Session", L""}, {L"Open File", L"Ctrl+O"}, {L"Open Folder", L"Ctrl+Shift+O"}, {L"Quick Switch", km.quickOpen.label}, {L"Save", L"Ctrl+S"}, {L"Setup OpenGL...", L""}, {L"Sync CMakeLists.txt", L""}, {L"Generate Solution...", L""}, {L"Build Solution", L"Ctrl+Shift+B"}, {L"New Project...", L""}, {L"Project Settings...", L""}, {L"Tools & Dependencies...", L""}, {L"Settings...", km.settings.label}, {L"Exit", L""}};
             const MItem eItems[] = {{L"Undo", L"Ctrl+Z"}, {L"Redo", L"Ctrl+Y"}, {L"Find", km.find.label}, {L"Replace", km.replace.label}, {L"Go to Line", km.gotoLine.label}, {L"Comment", km.comment.label}};
             const MItem vItems[] = {{L"Explorer", km.explorer.label}, {L"Secondary Panel", km.panel.label}, {L"Run", km.run.label}, {L"Shortcuts", L"Ctrl+K"}, {L"Cycle Theme", L"Ctrl+T"}, {L"Zoom In", L"Ctrl++"}, {L"Zoom Out", L"Ctrl+-"}, {L"Reset Zoom", L"Ctrl+0"}};
             const MItem *items = (gMenuOpen == 0) ? fItems : (gMenuOpen == 1 ? eItems : vItems);
-            int cnt = (gMenuOpen == 0) ? 14 : (gMenuOpen == 1 ? 6 : 8);
+            int cnt = (gMenuOpen == 0) ? 15 : (gMenuOpen == 1 ? 6 : 8);
             int mx = gTopBtns[5 + gMenuOpen].left, my = th + dpx(2);
             int availH = std::max(dpx(120), h - my - dpx(8));
             int mw = std::min(dpx(268), std::max(dpx(160), w - mx - dpx(8)));
@@ -2693,7 +2852,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             int thY = gPickListRc.top + dpx(4) + (int)(std::max(0, th - thH) * (gPickScrollAnim / std::max(1, maxS)));
             Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
             GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, sbW * 0.5f);
-            SolidBrush sb(sbThumbColor(false)); sbg.FillPath(&sb, &gp);
+            SolidBrush sb(sbThumbColor(false, isLightTheme())); sbg.FillPath(&sb, &gp);
         }
 
         // Footer buttons: Cancel | Save / Open Folder / Open

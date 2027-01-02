@@ -1725,6 +1725,173 @@ static void startCreateProject()
     }
     openToolsCheck(true, spec);
 }
+static void openProjectSettings()
+{
+    if (gExpRoot.empty()) openFolderDialog();
+    if (gExpRoot.empty()) return;
+    loadProjectSettingsFor(gExpRoot);
+    gProjSetMode = gProjMode;
+    gProjSetStd = gProjCxxStd;
+    gProjSetHover = -1;
+    gProjSetOpen = true;
+    gSettingsOpen = false; gShortcutsOpen = false; gMenuOpen = -1; gCtxOpen = 0;
+}
+static void applyProjectSettings(int newMode, int newStd)
+{
+    if (gExpRoot.empty()) return;
+    bool oldIsGl = (gProjMode >= 2);
+    bool newIsGl = (newMode >= 2);
+    bool newIsCmake = (newMode == 1 || newMode == 3);
+    bool newNeedsLibs = (newMode == 2 || newMode == 4 || newMode == 5);
+    bool newIsVs = (newMode == 4 || newMode == 5);
+    bool needCleanupPrompt = (oldIsGl && !newIsGl) || (!newIsCmake && fileExists(joinPath(gExpRoot, L"CMakeLists.txt")));
+    if (needCleanupPrompt)
+    {
+        std::wstring msg = L"Switch project to " + projModeLabel(newMode) + L" (C++" + std::to_wstring(newStd) + L")?\r\n\r\n" +
+                           ((oldIsGl && !newIsGl)
+                                ? L"This will remove OpenGL artifacts (third_party, libs, .sln/.slnx/.vcxproj)" +
+                                  std::wstring(!newIsCmake ? L", CMakeLists.txt, and build." : L".")
+                                : L"This will remove CMakeLists.txt and the build folder.");
+        if (showAppModal(msg, L"Project Settings", MB_YESNO | MB_ICONWARNING) != IDYES) return;
+    }
+    if (!saveAllDirtyBuffers()) return;
+    saveProjectSettingsFor(gExpRoot, newMode, newStd);
+    // Helper to move main.cpp safely and remap active/cached tabs + path
+    auto moveMainAndRemap = [&](const std::wstring &from, const std::wstring &to) {
+        if (fileExists(to) || !fileExists(from)) return;
+        if (!MoveFileW(from.c_str(), to.c_str())) return;
+        remapFileTab(from, to);
+        if (_wcsicmp(ed.path.c_str(), from.c_str()) == 0)
+        { ed.path = to; gEdVer++; }
+        for (auto &slot : gBufCache)
+            if (_wcsicmp(slot.path.c_str(), from.c_str()) == 0) slot.path = to;
+    };
+    auto deleteMatchingFiles = [&](const wchar_t *pat) {
+        WIN32_FIND_DATAW fd{};
+        HANDLE hf = FindFirstFileW((gExpRoot + L"\\" + pat).c_str(), &fd);
+        if (hf != INVALID_HANDLE_VALUE)
+        {
+            do {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                    DeleteFileW(joinPath(gExpRoot, fd.cFileName).c_str());
+            } while (FindNextFileW(hf, &fd));
+            FindClose(hf);
+        }
+    };
+    // 1. Move root main.cpp <-> src\main.cpp safely
+    std::wstring rootMain = joinPath(gExpRoot, L"main.cpp");
+    std::wstring srcDir = joinPath(gExpRoot, L"src");
+    std::wstring srcMain = joinPath(srcDir, L"main.cpp");
+    if (oldIsGl && !newIsGl)
+    {
+        if (gSln.active && isPathInsideDir(gSln.dir, gExpRoot))
+        { gSln = {}; gSlnPillRc = {}; gSlnPillHover = false; }
+        deleteMatchingFiles(L"*.sln");
+        deleteMatchingFiles(L"*.slnx");
+        deleteMatchingFiles(L"*.vcxproj");
+        deleteMatchingFiles(L"*.vcxproj.filters");
+        deleteMatchingFiles(L"*.vcxproj.user");
+        deleteDirTreeFast(joinPath(gExpRoot, L"third_party"));
+        deleteDirTreeFast(joinPath(gExpRoot, L"libs"));
+        deleteDirTreeFast(joinPath(gExpRoot, L"Debug"));
+    }
+    if (newMode == 0)
+    {
+        moveMainAndRemap(srcMain, rootMain);
+        DeleteFileW(joinPath(gExpRoot, L"CMakeLists.txt").c_str());
+        deleteDirTreeFast(joinPath(gExpRoot, L"build"));
+        RemoveDirectoryW(srcDir.c_str());
+        RemoveDirectoryW(joinPath(gExpRoot, L"include").c_str());
+        RemoveDirectoryW(joinPath(gExpRoot, L"libs").c_str());
+    }
+    else
+    {
+        CreateDirectoryW(srcDir.c_str(), NULL);
+        CreateDirectoryW(joinPath(gExpRoot, L"include").c_str(), NULL);
+        moveMainAndRemap(rootMain, srcMain);
+        if (newIsGl)
+        {
+            CreateDirectoryW(joinPath(gExpRoot, L"third_party").c_str(), NULL);
+            if (newNeedsLibs) CreateDirectoryW(joinPath(gExpRoot, L"libs").c_str(), NULL);
+            else RemoveDirectoryW(joinPath(gExpRoot, L"libs").c_str());
+        }
+        else
+        {
+            RemoveDirectoryW(joinPath(gExpRoot, L"libs").c_str());
+        }
+        if (newIsCmake)
+        {
+            // Update active CMAKE_CXX_STANDARD line inside managed CMakeLists.txt (skip comments)
+            std::wstring cmPath = joinPath(gExpRoot, L"CMakeLists.txt");
+            if (fileExists(cmPath) && isCatppManagedCmake(cmPath))
+            {
+                std::wstring cmTxt;
+                if (readFileUtf8Wide(cmPath, cmTxt))
+                {
+                    std::wstring rebuilt;
+                    size_t pos = 0;
+                    while (pos < cmTxt.size())
+                    {
+                        size_t e = cmTxt.find(L'\n', pos);
+                        if (e == std::wstring::npos) e = cmTxt.size();
+                        std::wstring ln = cmTxt.substr(pos, e - pos);
+                        size_t fn = ln.find_first_not_of(L" \t");
+                        if (fn != std::wstring::npos && ln[fn] != L'#')
+                        {
+                            for (const wchar_t *oldV : {L"17", L"20", L"23"})
+                            {
+                                std::wstring needle = std::wstring(L"CMAKE_CXX_STANDARD ") + oldV;
+                                size_t p = ln.find(needle);
+                                if (p != std::wstring::npos)
+                                { ln.replace(p, needle.size(), L"CMAKE_CXX_STANDARD " + std::to_wstring(newStd)); break; }
+                            }
+                        }
+                        rebuilt += ln;
+                        if (e < cmTxt.size()) rebuilt.push_back(L'\n');
+                        pos = e + 1;
+                    }
+                    writeUtf8Atomic(cmPath, toUtf8(rebuilt));
+                }
+            }
+            std::wstring msg;
+            syncAutoCMake(gExpRoot, true, msg, gSet.compiler, gSln.active ? gSln.config : L"Debug");
+        }
+        else if (newMode == 2)
+        {
+            DeleteFileW(joinPath(gExpRoot, L"CMakeLists.txt").c_str());
+            deleteDirTreeFast(joinPath(gExpRoot, L"build"));
+        }
+    }
+    // 2. If switching to an automated OpenGL mode without GLFW/GLAD yet, run setup
+    if (newMode == 3 || newIsVs)
+    {
+        bool hasGlfw = dirExistsW(joinPath(gExpRoot, L"third_party\\glfw"));
+        bool hasLib = fileExists(joinPath(gExpRoot, L"libs\\glfw3.lib"));
+        bool hasSln = false;
+        WIN32_FIND_DATAW fd{};
+        HANDLE hf = FindFirstFileW((gExpRoot + L"\\*.sln*").c_str(), &fd);
+        if (hf != INVALID_HANDLE_VALUE) { hasSln = true; FindClose(hf); }
+        if ((newMode == 3 && !hasGlfw) || (newIsVs && (!hasLib || !hasSln)))
+        {
+            PendingProjSpec spec;
+            spec.valid = true;
+            spec.projType = 2;
+            spec.glMode = (newMode == 3) ? 0 : 1;
+            spec.glVer = std::clamp(gStartGlVer, 0, kNumGlVers - 1);
+            spec.useLightweight = (newMode == 4);
+            size_t sl = gExpRoot.find_last_of(L"\\/");
+            spec.name = (sl == std::wstring::npos) ? gExpRoot : gExpRoot.substr(sl + 1);
+            spec.dir = dirOfPath(gExpRoot);
+            gProjSetOpen = false;
+            refreshExpKeepOpen();
+            openToolsCheck(true, spec);
+            return;
+        }
+    }
+    recordRecentProject(gExpRoot, L"", projModeLabel(newMode));
+    gProjSetOpen = false;
+    refreshExpKeepOpen();
+}
 static void startRun()
 {
     if (gSln.active && (isSlnPath(ed.path) || fileExtLower(ed.path) == L"vcxproj" ||
@@ -1812,7 +1979,7 @@ static void startRun()
     RunJob *job = new RunJob{};
     job->srcPath = srcPath; job->exePath = exePath; job->compiler = gCompilerPath; job->compFlags = gSet.compFlags;
     job->cwd = cwd; job->cmakeExe = cmakeExe; job->cmakeRoot = cmakeRoot; job->gen = gen;
-    job->expRootSnapshot = gExpRoot; job->slnConfigSnapshot = gSln.active ? gSln.config : L"Debug";
+    job->expRootSnapshot = gExpRoot; job->slnConfigSnapshot = gSln.active ? gSln.config : L"Debug"; job->cxxStdSnapshot = gProjCxxStd;
     job->tempSrc = tempSrc; job->isCmake = isCmake; job->autoSyncCmake = autoSyncCmake;
     HANDLE oldHt = NULL;
     if (gPipeCSInit) { EnterCriticalSection(&gPipeCS); oldHt = gRunThread; gRunThread = NULL; LeaveCriticalSection(&gPipeCS); }

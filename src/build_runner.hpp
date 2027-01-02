@@ -8,7 +8,7 @@ static bool syncAutoCMake(const std::wstring &root, bool forceCreate, std::wstri
     if (!exists && !forceCreate) return false;
 
     // Preserve user's chosen C++ standard if regenerating a managed file
-    std::string cxxStd = "20";
+    std::string cxxStd = std::to_string((gProjCxxStd == 17 || gProjCxxStd == 20 || gProjCxxStd == 23) ? gProjCxxStd : 20);
     if (exists)
     {
         std::ifstream pin(cmPath.c_str(), std::ios::binary);
@@ -432,7 +432,7 @@ struct RunJob
     std::vector<SlnProject> slnProjects;
     uint64_t gen;
     int mode = 0; // 0=CMake/single-file, 1=build/run .sln/.slnx, 2=CMake generate VS solution, 3=create/setup project, 4=run Python
-    int projType = 0, glMode = 0, glVer = 0;
+    int projType = 0, glMode = 0, glVer = 0, cxxStdSnapshot = 20;
     bool tempSrc = false, isCmake = false, autoSyncCmake = false, runAfter = true, useLightweightVs = true;
 };
 static DWORD WINAPI runWorkerProc(LPVOID param)
@@ -1228,6 +1228,8 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
             finish(1); return 0;
         }
         std::wstring flags = job->compFlags.empty() ? L"-O2" : job->compFlags;
+        if (flags.find(L"-std=") == std::wstring::npos && job->cxxStdSnapshot >= 17 && fileExtLower(job->srcPath) != L"c")
+            flags += L" -std=c++" + std::to_wstring(job->cxxStdSnapshot);
         std::wstring glSummary;
         std::wstring glArgs = buildAutoGlArgs(job->srcPath, job->cwd, compDir, glSummary, job->expRootSnapshot, job->slnConfigSnapshot);
         if (!glSummary.empty()) push("[opengl auto-link: " + utf8(glSummary) + "]\n");

@@ -172,9 +172,15 @@ static void cancelSettingsDrop(HWND h)
 {
     if (gSetDrop == 1 && gThemePreviewBackup >= 0)
         applyTheme(h, gThemePreviewBackup, false);
+    if (gSetDrop >= 3 && gSetDrop <= 5 && !gFontPreviewBackup.empty())
+    {
+        std::wstring &dst = (gSetDrop == 3) ? gSet.uiFont : ((gSetDrop == 4) ? gSet.codeFont : gSet.termFont);
+        if (dst != gFontPreviewBackup) { dst = gFontPreviewBackup; rebuildFonts(); if (gSetDrop == 4) { gVisValid = false; gEdVer++; } }
+    }
     gSetDrop = 0; gSetDropHover = -1;
     gThemeSubGroup = -1; gThemeSubHover = -1;
     gThemePreviewBackup = -1;
+    gFontPreviewBackup.clear();
 }
 static void deleteActiveLines()
 {
@@ -396,6 +402,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         easeFade(gEdSbAlpha, (gEdSbNear || gEdSbDrag) ? 1.0f : 0.0f);
         easeFade(gExpSbAlpha, (gExpSbNear || gExpSbDrag) ? 1.0f : 0.0f);
         easeFade(gMdSbAlpha, (gMdSbNear || gMdSbDrag) ? 1.0f : 0.0f);
+        if (isJetBrainsTheme() && !IsIconic(h) && GetForegroundWindow() == h)
+        {
+            static double sJbTick = 0.0;
+            if (now - sJbTick >= 0.08) { sJbTick = now; RECT jbCr{}; GetClientRect(h, &jbCr); RECT topR{0, 0, jbCr.right, topBarH()}; InvalidateRect(h, &topR, FALSE); }
+        }
         // Auto-reload Markdown/SVG from disk every ~0.5s when clean and viewing Preview
         if (!IsIconic(h) && hasDocPreview() && gDocPreview && !ed.path.empty() && !ed.dirty && (now - gLastAutoReloadSec) >= 0.5)
         {
@@ -756,7 +767,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     case WM_MBUTTONDOWN:
     {
-        if (gPickOpen || gQuickOpen || gSettingsOpen || gShortcutsOpen || gStartOpen || gInst.open || gMenuOpen >= 0 || gCtxOpen != 0) return 0;
+        if (gPickOpen || gQuickOpen || gSettingsOpen || gShortcutsOpen || gProjSetOpen || gStartOpen || gInst.open || gMenuOpen >= 0 || gCtxOpen != 0) return 0;
         POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         if (PtInRect(&gTabBarRc, pt))
         {
@@ -776,7 +787,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_RBUTTONDOWN:
     {
         SetFocus(h);
-        if (gStartOpen || gInst.open) return 0;
+        if (gStartOpen || gInst.open || gProjSetOpen) return 0;
         int mx = GET_X_LPARAM(l), my = GET_Y_LPARAM(l);
         POINT pt{mx, my};
         if (gPickOpen)
@@ -980,9 +991,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                         else startSolutionBuild(false);
                     }
                     else if (act == 10) { openStartMenu(0); }
-                    else if (act == 11) { PendingProjSpec empty; openToolsCheck(false, empty); }
-                    else if (act == 12) { gSettingsOpen = true; gShortcutsOpen = false; gCompEditing = false; gFlagsEditing = false; }
-                    else if (act == 13) PostMessageW(h, WM_CLOSE, 0, 0);
+                    else if (act == 11) { openProjectSettings(); }
+                    else if (act == 12) { PendingProjSpec empty; openToolsCheck(false, empty); }
+                    else if (act == 13) { gSettingsOpen = true; gShortcutsOpen = false; gCompEditing = false; gFlagsEditing = false; }
+                    else if (act == 14) PostMessageW(h, WM_CLOSE, 0, 0);
                     else if (act == 100) undoStep();
                     else if (act == 101) redoStep();
                     else if (act == 102) { gFindOpen = true; gReplaceOpen = false; gFocusReplace = false; gGotoOpen = false; syncInCursor(1, gFindQuery, true); }
@@ -1227,6 +1239,26 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         }
         if (gShortcutsOpen) { gShortcutsOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
+        if (gProjSetOpen)
+        {
+            if (!PtInRect(&gProjSetRc, pt)) { gProjSetOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
+            for (const auto &ph : gProjSetHits)
+            {
+                if (PtInRect(&ph.first, pt))
+                {
+                    int id = ph.second;
+                    if (id == 1) applyProjectSettings(gProjSetMode, gProjSetStd);
+                    else if (id == 2) gProjSetOpen = false;
+                    else if (id >= 10 && id < 16) gProjSetMode = id - 10;
+                    else if (id == 20) gProjSetStd = 17;
+                    else if (id == 21) gProjSetStd = 20;
+                    else if (id == 22) gProjSetStd = 23;
+                    InvalidateRect(h, NULL, FALSE);
+                    return 0;
+                }
+            }
+            return 0;
+        }
         if (gSettingsOpen)
         {
             if (gSetDrop != 0)
@@ -1265,11 +1297,25 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                                 applyTheme(h, grp.ids[0], true);
                                 saveSettings();
                             }
-                            else
+                            else if (gSetDrop == 2)
                             {
                                 gSet.keymap = dh.second;
                                 gSetDrop = 0; gSetDropHover = -1;
                                 saveSettings();
+                            }
+                            else
+                            {
+                                const auto &fl = (gSetDrop == 3) ? gUiFonts : gCodeFonts;
+                                if (dh.second >= 0 && dh.second < (int)fl.size())
+                                {
+                                    if (gSetDrop == 3) gSet.uiFont = fl[dh.second];
+                                    else if (gSetDrop == 4) { gSet.codeFont = fl[dh.second]; gVisValid = false; gEdVer++; }
+                                    else gSet.termFont = fl[dh.second];
+                                    rebuildFonts();
+                                    saveSettings();
+                                }
+                                gFontPreviewBackup.clear();
+                                gSetDrop = 0; gSetDropHover = -1;
                             }
                             InvalidateRect(h, NULL, FALSE);
                             return 0;
@@ -1291,10 +1337,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 if (PtInRect(&hit.first, pt))
                 {
-                    if (hit.second == 40 || hit.second == 41)
+                    if (hit.second >= 40 && hit.second <= 44)
                     {
                         commitSettingsEdits();
-                        int want = (hit.second == 40) ? 1 : 2;
+                        int want = (hit.second - 40) + 1;
                         if (gSetDrop == want) cancelSettingsDrop(h);
                         else
                         {
@@ -1306,6 +1352,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                                 int cg = themeGroupOf(gThemeIdx);
                                 gThemeSubGroup = (THEME_GROUPS[cg].count > 1) ? cg : -1;
                                 gThemeSubHover = -1;
+                            }
+                            else if (want >= 3 && want <= 5)
+                            {
+                                gFontPreviewBackup = (want == 3) ? gSet.uiFont : ((want == 4) ? gSet.codeFont : gSet.termFont);
                             }
                         }
                         InvalidateRect(h, NULL, FALSE);
@@ -1331,6 +1381,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                     if (hit.second == 13) { gSet.wordWrap = !gSet.wordWrap; gVisValid = false; }
                     else if (hit.second == 14) { if (!isSynthwaveTheme()) gSet.haloMode = !gSet.haloMode; }
                     else if (hit.second == 15) gSet.haloNoise = !gSet.haloNoise;
+                    else if (hit.second == 16) { gSet.themeLayout = !gSet.themeLayout; gEdVer++; }
                     else if (hit.second == 2) { gFontPt = std::max(8, gFontPt - 1); rebuildFonts(); gVisValid = false; }
                     else if (hit.second == 3) { gFontPt = std::min(32, gFontPt + 1); rebuildFonts(); gVisValid = false; }
                     else if (hit.second == 4) gSet.tabSize = (gSet.tabSize == 4) ? 2 : 4;
@@ -1642,7 +1693,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (gPickOpen || gSettingsOpen || gStartOpen || gInst.open || gMenuOpen >= 0 || my < topBarH() ||
             (gExpOpen && !gExpRoot.empty() && PtInRect(&gExpRect, POINT{mx, my})))
             return WndProc(h, WM_LBUTTONDOWN, w, l);
-        if (ed.isBinary || gShortcutsOpen || gQuickOpen || gCtxOpen != 0 ||
+        if (ed.isBinary || gShortcutsOpen || gProjSetOpen || gQuickOpen || gCtxOpen != 0 ||
             (gFindOpen && (PtInRect(&gFindInputRc, POINT{mx, my}) || (gReplaceOpen && (PtInRect(&gReplaceInputRc, POINT{mx, my}) || PtInRect(&gReplaceBtnRc, POINT{mx, my}) || PtInRect(&gReplaceAllBtnRc, POINT{mx, my}))))) ||
             (gSecOpen && PtInRect(&gSecRect, POINT{mx, my})) ||
             (ed.flcType != 0 && !gFlcSource) || (hasDocPreview() && gDocPreview))
@@ -1864,6 +1915,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 }
             }
         }
+        else if (gProjSetOpen)
+        {
+            int nph = -1;
+            for (const auto &ph : gProjSetHits) if (PtInRect(&ph.first, pt)) { nph = ph.second; break; }
+            if (nph != gProjSetHover) { gProjSetHover = nph; InvalidateRect(h, NULL, FALSE); }
+            return 0;
+        }
         else if (gQuickOpen || gShortcutsOpen) {}
         else if (gMenuOpen >= 0)
         {
@@ -1910,6 +1968,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                             gThemeSubGroup = -1;
                             applyTheme(h, grp.ids[0], false);
                         }
+                    }
+                    else if (gSetDrop >= 3 && gSetDrop <= 5 && !gFontPreviewBackup.empty())
+                    {
+                        const auto &fl = (gSetDrop == 3) ? gUiFonts : gCodeFonts;
+                        std::wstring &dst = (gSetDrop == 3) ? gSet.uiFont : ((gSetDrop == 4) ? gSet.codeFont : gSet.termFont);
+                        std::wstring wantF = (ndh >= 0 && ndh < (int)fl.size()) ? fl[ndh] : gFontPreviewBackup;
+                        if (dst != wantF) { dst = wantF; rebuildFonts(); if (gSetDrop == 4) { gVisValid = false; gEdVer++; } }
                     }
                     InvalidateRect(h, NULL, FALSE);
                 }
@@ -1960,7 +2025,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         else if (PtInRect(&gMdSbTrack, pt)) nsb = 3;
         else if (PtInRect(&gEdSbTrack, pt)) nsb = 1;
         {
-            bool overlayOpen = (gQuickOpen || gShortcutsOpen || gMenuOpen >= 0 || gSettingsOpen || gPickOpen || gStartOpen || gInst.open || gCtxOpen != 0 || gModal.active);
+            bool overlayOpen = (gQuickOpen || gShortcutsOpen || gProjSetOpen || gMenuOpen >= 0 || gSettingsOpen || gPickOpen || gStartOpen || gInst.open || gCtxOpen != 0 || gModal.active);
             if (overlayOpen)
                 gEdSbNear = gExpSbNear = gMdSbNear = false;
             else
@@ -1988,9 +2053,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     case WM_MOUSELEAVE:
         gMouseTrack = false;
-        if (gTopHover != -1 || gSetHover != -1 || gMenuHover != -1 || gExpHover != -1 || gExpBtnHover != -1 || gCtxHover != -1 || gSbHover != 0 || gSecHover != -1 || gPickHover != -1 || gPickBtnHover != -1 || gStartHover != -1 || gStartGlVerHover != -1 || gInst.hover != -1 || gPrevHoverZone || gSlnPillHover || gFileTabHover != -1 || gFileTabCloseHover != -1 || gEdSbNear || gExpSbNear || gMdSbNear)
+        if (gTopHover != -1 || gSetHover != -1 || gMenuHover != -1 || gExpHover != -1 || gExpBtnHover != -1 || gCtxHover != -1 || gSbHover != 0 || gSecHover != -1 || gPickHover != -1 || gPickBtnHover != -1 || gStartHover != -1 || gStartGlVerHover != -1 || gInst.hover != -1 || gProjSetHover != -1 || gPrevHoverZone || gSlnPillHover || gFileTabHover != -1 || gFileTabCloseHover != -1 || gEdSbNear || gExpSbNear || gMdSbNear)
         {
-            gTopHover = gSetHover = gMenuHover = gExpHover = gExpBtnHover = gCtxHover = gSecHover = gPickHover = gPickBtnHover = gStartHover = gStartGlVerHover = gInst.hover = gFileTabHover = gFileTabCloseHover = -1;
+            gTopHover = gSetHover = gMenuHover = gExpHover = gExpBtnHover = gCtxHover = gSecHover = gPickHover = gPickBtnHover = gStartHover = gStartGlVerHover = gInst.hover = gProjSetHover = gFileTabHover = gFileTabCloseHover = -1;
             gSbHover = 0; gPrevHoverZone = false; gSlnPillHover = false;
             gEdSbNear = gExpSbNear = gMdSbNear = false;
             InvalidateRect(h, NULL, FALSE);
@@ -2134,7 +2199,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             return 0;
         }
-        if (gSettingsOpen || gShortcutsOpen || gMenuOpen >= 0 || gCtxOpen != 0) return 0;
+        if (gSettingsOpen || gShortcutsOpen || gProjSetOpen || gMenuOpen >= 0 || gCtxOpen != 0) return 0;
         if ((LOWORD(w) & MK_CONTROL) || (GetKeyState(VK_CONTROL) & 0x8000))
         {
             bool overSec = gSecOpen && PtInRect(&gSecRect, pt);
@@ -2318,6 +2383,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 SetCursor(LoadCursorW(NULL, PtInRect(&gQuickListRc, pt) ? IDC_HAND : IDC_ARROW));
                 return TRUE;
             }
+            if (gProjSetOpen)
+            {
+                bool onH = false;
+                for (const auto &ph : gProjSetHits) if (PtInRect(&ph.first, pt)) { onH = true; break; }
+                SetCursor(LoadCursorW(NULL, onH ? IDC_HAND : IDC_ARROW));
+                return TRUE;
+            }
             if (gShortcutsOpen) { SetCursor(LoadCursorW(NULL, IDC_ARROW)); return TRUE; }
             if (gFindOpen && (PtInRect(&gFindInputRc, pt) || (gReplaceOpen && PtInRect(&gReplaceInputRc, pt))))
             { SetCursor(LoadCursorW(NULL, IDC_IBEAM)); return TRUE; }
@@ -2428,6 +2500,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             else if (gPickSave && gPickFileEdit && editInputChar(8, gPickFileBuf, ch)) InvalidateRect(h, NULL, FALSE);
             return 0;
         }
+        if (gProjSetOpen) return 0;
         if (gSettingsOpen)
         {
             if (gCompEditing && editInputChar(4, gCompEditBuf, ch)) InvalidateRect(h, NULL, FALSE);
@@ -2776,9 +2849,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         }
         const KeymapDef &km = KM();
-        if (ctrl && w == 'K' && !shift && !alt) { cancelSettingsDrop(h); commitSettingsEdits(); gShortcutsOpen = !gShortcutsOpen; gSettingsOpen = false; gMenuOpen = -1; InvalidateRect(h, NULL, FALSE); return 0; }
+        if (ctrl && w == 'K' && !shift && !alt) { cancelSettingsDrop(h); commitSettingsEdits(); gShortcutsOpen = !gShortcutsOpen; gSettingsOpen = false; gProjSetOpen = false; gMenuOpen = -1; InvalidateRect(h, NULL, FALSE); return 0; }
+        if (gProjSetOpen)
+        {
+            if (w == VK_ESCAPE) { gProjSetOpen = false; InvalidateRect(h, NULL, FALSE); }
+            else if (w == VK_RETURN) { applyProjectSettings(gProjSetMode, gProjSetStd); InvalidateRect(h, NULL, FALSE); }
+            return 0;
+        }
         if (gShortcutsOpen) { if (w == VK_ESCAPE) { gShortcutsOpen = false; InvalidateRect(h, NULL, FALSE); } return 0; }
-        if (matchCombo(km.settings, w, ctrl, shift, alt) || (ctrl && w == VK_OEM_COMMA && !shift && !alt)) { cancelSettingsDrop(h); commitSettingsEdits(); gSettingsOpen = !gSettingsOpen; gShortcutsOpen = false; gMenuOpen = -1; gFindOpen = gReplaceOpen = gGotoOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
+        if (matchCombo(km.settings, w, ctrl, shift, alt) || (ctrl && w == VK_OEM_COMMA && !shift && !alt)) { cancelSettingsDrop(h); commitSettingsEdits(); gSettingsOpen = !gSettingsOpen; gShortcutsOpen = false; gProjSetOpen = false; gMenuOpen = -1; gFindOpen = gReplaceOpen = gGotoOpen = false; InvalidateRect(h, NULL, FALSE); return 0; }
         if (gSettingsOpen)
         {
             if (gSetDrop != 0)
@@ -3324,6 +3403,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (gRowClipRgn) DeleteObject(gRowClipRgn);
         if (gFontCode) DeleteObject(gFontCode);
         if (gFontBold) DeleteObject(gFontBold);
+        if (gFontTerm) DeleteObject(gFontTerm);
         if (gFontUI) DeleteObject(gFontUI);
         gPreviewImg.reset();
         if (gFontTiny) DeleteObject(gFontTiny);
@@ -3347,7 +3427,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR lpCmdLine, int)
     timeBeginPeriod(1);
     InitializeCriticalSection(&gRecCS); gRecCSInit = true;
     GdiplusStartupInput gi; GdiplusStartup(&gGdiToken, &gi, NULL);
-    loadEmbeddedFont(101); // Google Sans Code Regular
+    loadDiskFonts();
+    loadEmbeddedFont(101); // Google Sans Code Regular (fallback)
     loadSettings();
     rebuildFonts();
     gCompilerPath = resolveCompilerPath(gSet.compiler); // MinGW g++.exe (relative paths OK)

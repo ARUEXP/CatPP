@@ -163,6 +163,7 @@ struct Settings
     bool wordWrap = true;
     bool haloMode = false;
     bool haloNoise = false;
+    bool themeLayout = true;
     int haloUiPct = 100;    // 0..200
     int haloCodePct = 100;  // 0..200
     int keymap = 0;         // 0=CatPP .. 7=Brackets
@@ -174,6 +175,9 @@ struct Settings
     std::wstring compiler;  // empty = auto (MinGW g++.exe), supports relative like ./mingw64/bin/g++.exe
     std::wstring compFlags; // empty = default (-O2, compiler default C++ standard)
     std::wstring termShell; // empty = auto (pwsh -> powershell -> cmd -> gitbash -> msys2)
+    std::wstring uiFont = L"Google Sans Code";
+    std::wstring codeFont = L"Google Sans Code";
+    std::wstring termFont = L"Google Sans Code";
     std::wstring lastFolder;
     bool pinnedSet = false;
     std::vector<std::wstring> pinnedDirs;
@@ -195,7 +199,9 @@ static int gSetDropHover = -1;
 static int gThemeSubGroup = -1;     // THEME_GROUPS index whose variant submenu is open
 static int gThemeSubHover = -1;
 static int gThemePreviewBackup = -1;
-static RECT gSetDropBtnRc[2]{};     // 0=Theme, 1=Keymap
+static std::wstring gFontPreviewBackup;
+static RECT gSetDropBtnRc[5]{};     // 0=Theme, 1=Keymap, 2=UI Font, 3=Code Font, 4=Terminal Font
+static std::vector<std::wstring> gUiFonts, gCodeFonts;
 static RECT gSetDropRc{}, gThemeSubRc{};
 static std::vector<std::pair<RECT, int>> gSetDropHits;  // group index or keymap id
 static std::vector<std::pair<RECT, int>> gThemeSubHits; // actual theme index
@@ -484,6 +490,12 @@ static const GlVerOpt kGlVers[] = {
 static const int kNumGlVers = (int)(sizeof(kGlVers) / sizeof(kGlVers[0]));
 static std::vector<RecentProject> gRecentProjects;
 static bool gStartOpen = false;
+static int gProjMode = 0;       // 0=C++ Normal, 1=C++ CMake, 2=GL Manual, 3=GL CMake, 4=GL VS Light, 5=GL MS VS
+static int gProjCxxStd = 20;    // 17, 20, or 23
+static bool gProjSetOpen = false;
+static int gProjSetMode = 0, gProjSetStd = 20, gProjSetHover = -1;
+static RECT gProjSetRc{};
+static std::vector<std::pair<RECT, int>> gProjSetHits;
 static int gStartPage = 0;      // 0=Create New Project, 1=Open a Project
 static int gStartType = 2;      // 0=Python, 1=C++, 2=OpenGL
 static int gStartCppMode = 0;   // 0=Normal (root main.cpp), 1=CMake
@@ -1221,6 +1233,103 @@ static std::wstring detectProjectLabel(const std::wstring &dir)
     if (hasPy && !hasCpp && !hasCmake && !hasSln) return L"Python";
     if (hasCpp || hasCmake || hasSln) return L"C++";
     return L"Project";
+}
+static std::wstring projModeLabel(int mode)
+{
+    switch (mode)
+    {
+        case 0: return L"C++ (Normal)";
+        case 1: return L"C++ (CMake)";
+        case 2: return L"OpenGL (manual)";
+        case 3: return L"OpenGL (CMake C++)";
+        case 4: return L"OpenGL (VS Light)";
+        case 5: return L"OpenGL (MS VS)";
+        default: return L"C++ (Normal)";
+    }
+}
+static std::wstring projectSettingsPath() { return catppDataDir() + L"\\project_settings.ini"; }
+static int detectProjModeFromDir(const std::wstring &dir)
+{
+    if (dir.empty() || !dirExistsW(dir)) return 0;
+    bool hasCmake = fileExists(joinPath(dir, L"CMakeLists.txt"));
+    bool hasGlfwSrc = dirExistsW(joinPath(dir, L"third_party\\glfw")) || !findSubdirWithFile(joinPath(dir, L"third_party"), L"glfw3.h", 4).empty();
+    bool hasGlLib = fileExists(joinPath(dir, L"libs\\glfw3.lib")) || fileExists(joinPath(dir, L"libs\\libglfw3.a"));
+    bool hasSln = false;
+    WIN32_FIND_DATAW fd{};
+    HANDLE hf = FindFirstFileW((dir + L"\\*.sln*").c_str(), &fd);
+    if (hf != INVALID_HANDLE_VALUE) { hasSln = true; FindClose(hf); }
+    if (hasSln && (hasGlLib || hasGlfwSrc)) return 4;
+    if (hasCmake && (hasGlfwSrc || hasGlLib)) return 3;
+    if (hasCmake) return 1;
+    if (hasGlLib || dirExistsW(joinPath(dir, L"include\\GLFW"))) return 2;
+    return 0;
+}
+static void loadProjectSettingsFor(const std::wstring &dir)
+{
+    gProjMode = detectProjModeFromDir(dir);
+    gProjCxxStd = 20;
+    if (dir.empty()) return;
+    std::wstring cmTxt;
+    if (readFileUtf8Wide(joinPath(dir, L"CMakeLists.txt"), cmTxt))
+    {
+        if (cmTxt.find(L"CMAKE_CXX_STANDARD 23") != std::wstring::npos) gProjCxxStd = 23;
+        else if (cmTxt.find(L"CMAKE_CXX_STANDARD 17") != std::wstring::npos) gProjCxxStd = 17;
+        else if (cmTxt.find(L"CMAKE_CXX_STANDARD 20") != std::wstring::npos) gProjCxxStd = 20;
+    }
+    std::wstring txt;
+    if (!readFileUtf8Wide(projectSettingsPath(), txt)) return;
+    std::wstring cleanDir = dir;
+    while (cleanDir.size() > 3 && (cleanDir.back() == L'\\' || cleanDir.back() == L'/')) cleanDir.pop_back();
+    size_t i = 0;
+    while (i < txt.size())
+    {
+        size_t e = txt.find(L'\n', i);
+        if (e == std::wstring::npos) e = txt.size();
+        std::wstring ln = txt.substr(i, e - i);
+        if (!ln.empty() && ln.back() == L'\r') ln.pop_back();
+        i = (e < txt.size()) ? e + 1 : txt.size();
+        size_t t1 = ln.find(L'\t');
+        if (t1 == std::wstring::npos) continue;
+        size_t t2 = ln.find(L'\t', t1 + 1);
+        if (t2 == std::wstring::npos) continue;
+        std::wstring p = ln.substr(t2 + 1);
+        if (_wcsicmp(p.c_str(), cleanDir.c_str()) == 0)
+        {
+            int m = _wtoi(ln.substr(0, t1).c_str());
+            int s = _wtoi(ln.substr(t1 + 1, t2 - t1 - 1).c_str());
+            if (m >= 0 && m <= 5) gProjMode = m;
+            if (s == 17 || s == 20 || s == 23) gProjCxxStd = s;
+            break;
+        }
+    }
+}
+static void saveProjectSettingsFor(const std::wstring &dir, int mode, int cxxStd)
+{
+    if (dir.empty()) return;
+    CreateDirectoryW(catppDataDir().c_str(), NULL);
+    std::wstring cleanDir = dir;
+    while (cleanDir.size() > 3 && (cleanDir.back() == L'\\' || cleanDir.back() == L'/')) cleanDir.pop_back();
+    std::wstring txt;
+    readFileUtf8Wide(projectSettingsPath(), txt);
+    std::string out;
+    size_t i = 0;
+    while (i < txt.size())
+    {
+        size_t e = txt.find(L'\n', i);
+        if (e == std::wstring::npos) e = txt.size();
+        std::wstring ln = txt.substr(i, e - i);
+        if (!ln.empty() && ln.back() == L'\r') ln.pop_back();
+        i = (e < txt.size()) ? e + 1 : txt.size();
+        size_t t1 = ln.find(L'\t');
+        size_t t2 = (t1 == std::wstring::npos) ? std::wstring::npos : ln.find(L'\t', t1 + 1);
+        if (t2 == std::wstring::npos) continue;
+        if (_wcsicmp(ln.substr(t2 + 1).c_str(), cleanDir.c_str()) != 0)
+            out += toUtf8(ln) + "\n";
+    }
+    out += std::to_string(mode) + "\t" + std::to_string(cxxStd) + "\t" + toUtf8(cleanDir) + "\n";
+    writeUtf8Atomic(projectSettingsPath(), out);
+    gProjMode = mode;
+    gProjCxxStd = cxxStd;
 }
 static std::wstring recentProjectsPath() { return catppDataDir() + L"\\recent_projects.ini"; }
 static void saveRecentProjects()

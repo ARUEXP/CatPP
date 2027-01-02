@@ -59,6 +59,7 @@ static void openFolderRoot(const std::wstring &dir, bool saveLast = true)
     if (gSln.active && !isPathInsideDir(gSln.dir, d))
     { gSln = {}; gSlnPillRc = {}; gSlnPillHover = false; }
     gExpRoot = d;
+    loadProjectSettingsFor(d);
     gExpOpen = true;
     gExpScroll = 0; gExpScrollAnim = 0.0;
     clearExpSel();
@@ -307,6 +308,7 @@ static void saveSettings()
         << "wordWrap=" << (gSet.wordWrap ? 1 : 0) << "\n"
         << "haloMode=" << (gSet.haloMode ? 1 : 0) << "\n"
         << "haloNoise=" << (gSet.haloNoise ? 1 : 0) << "\n"
+        << "themeLayout=" << (gSet.themeLayout ? 1 : 0) << "\n"
         << "haloUiPct=" << gSet.haloUiPct << "\n"
         << "haloCodePct=" << gSet.haloCodePct << "\n"
         << "keymap=" << gSet.keymap << "\n"
@@ -318,6 +320,9 @@ static void saveSettings()
         << "compiler=" << toUtf8(gSet.compiler) << "\n"
         << "compFlags=" << toUtf8(gSet.compFlags) << "\n"
         << "shell=" << toUtf8(gSet.termShell) << "\n"
+        << "uiFont=" << toUtf8(gSet.uiFont) << "\n"
+        << "codeFont=" << toUtf8(gSet.codeFont) << "\n"
+        << "termFont=" << toUtf8(gSet.termFont) << "\n"
         << "lastFolder=" << toUtf8(gSet.lastFolder) << "\n";
     if (gSet.pinnedSet)
         out << "pinnedSet=1\n" << "pinnedDirs=" << pinsUtf8 << "\n";
@@ -355,6 +360,7 @@ static void loadSettings()
         else if (validInt && k == "wordWrap") gSet.wordWrap = (iv != 0);
         else if (validInt && k == "haloMode") gSet.haloMode = (iv != 0);
         else if (validInt && k == "haloNoise") gSet.haloNoise = (iv != 0);
+        else if (validInt && k == "themeLayout") gSet.themeLayout = (iv != 0);
         else if (validInt && k == "haloUiPct" && iv >= 0 && iv <= 200) gSet.haloUiPct = iv;
         else if (validInt && k == "haloCodePct" && iv >= 0 && iv <= 200) gSet.haloCodePct = iv;
         else if (validInt && k == "expSide" && (iv == 0 || iv == 1)) gSet.expSide = iv;
@@ -362,6 +368,9 @@ static void loadSettings()
         else if (validInt && k == "secDock" && iv >= 0 && iv <= 3) gSet.secDock = iv;
         else if (validInt && k == "secH" && iv >= 90 && iv <= 520) gSet.secH = iv;
         else if (validInt && k == "secW" && iv >= 180 && iv <= 720) gSet.secW = iv;
+        else if (k == "uiFont" && !v.empty()) gSet.uiFont = fromUtf8(v);
+        else if (k == "codeFont" && !v.empty()) gSet.codeFont = fromUtf8(v);
+        else if (k == "termFont" && !v.empty()) gSet.termFont = fromUtf8(v);
         else if (validInt && k == "pinnedSet") gSet.pinnedSet = (iv != 0);
         else if (k == "pinnedDirs")
         {
@@ -393,11 +402,21 @@ static inline void fillRectFast(HDC dc, const RECT &r, COLORREF fill)
 }
 static void roundFill(HDC dc, const RECT &r, int rad, COLORREF fill, COLORREF border = CLR_INVALID)
 {
+    if (gSet.themeLayout)
+    {
+        if (isWin98Theme()) rad = 0;
+        else if (isWinXpTheme()) rad = std::min(rad, 2);
+        else if (isWin7Theme()) rad = std::min(rad, 5);
+        else if (isSublimeTheme()) rad = std::min(rad, 3);
+    }
     SetDCBrushColor(dc, fill);
     SetDCPenColor(dc, border == CLR_INVALID ? fill : border);
     HGDIOBJ ob = SelectObject(dc, GetStockObject(DC_BRUSH));
     HGDIOBJ op = SelectObject(dc, GetStockObject(DC_PEN));
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, rad * 2, rad * 2);
+    if (rad <= 0)
+        Rectangle(dc, r.left, r.top, r.right, r.bottom);
+    else
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, rad * 2, rad * 2);
     SelectObject(dc, ob); SelectObject(dc, op);
 }
 static void addRoundRectPath(GraphicsPath &gp, float x, float y, float w, float h, float rad)
@@ -428,7 +447,7 @@ static void drawShadow(HDC dc, const RECT &r, int rad)
     }
 }
 static void applyInkHalo(const RECT &seedRc, COLORREF bg, int pad = -1, float gain = 1.0f);
-static HFONT gFontCode = NULL, gFontBold = NULL, gFontUI = NULL, gFontTiny = NULL;
+static HFONT gFontCode = NULL, gFontBold = NULL, gFontTerm = NULL, gFontUI = NULL, gFontTiny = NULL;
 struct InputCaret
 {
     int owner = 0;

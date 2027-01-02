@@ -11,25 +11,99 @@ static void loadEmbeddedFont(int resId)
     if (ptr && sz > 0) { DWORD cnt = 0; AddFontMemResourceEx(ptr, sz, NULL, &cnt); }
 }
 
+static void loadFontFolder(const std::wstring &dir, std::vector<std::wstring> &outNames)
+{
+    WIN32_FIND_DATAW fd{};
+    HANDLE hf = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (hf == INVALID_HANDLE_VALUE) return;
+    do {
+        std::wstring nm = fd.cFileName;
+        if (nm == L"." || nm == L".." || nm == L"Bricolage_Grotesque" || nm == L"Google_Sans") continue;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        std::wstring sub = dir + L"\\" + nm;
+        bool loadedAny = false;
+        WIN32_FIND_DATAW ff{};
+        HANDLE h2 = FindFirstFileW((sub + L"\\*.ttf").c_str(), &ff);
+        if (h2 != INVALID_HANDLE_VALUE)
+        {
+            do {
+                if (!(ff.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                {
+                    if (AddFontResourceExW((sub + L"\\" + ff.cFileName).c_str(), FR_PRIVATE, 0) > 0)
+                        loadedAny = true;
+                }
+            } while (FindNextFileW(h2, &ff));
+            FindClose(h2);
+        }
+        HANDLE h3 = FindFirstFileW((sub + L"\\*.otf").c_str(), &ff);
+        if (h3 != INVALID_HANDLE_VALUE)
+        {
+            do {
+                if (!(ff.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                {
+                    if (AddFontResourceExW((sub + L"\\" + ff.cFileName).c_str(), FR_PRIVATE, 0) > 0)
+                        loadedAny = true;
+                }
+            } while (FindNextFileW(h3, &ff));
+            FindClose(h3);
+        }
+        if (loadedAny)
+        {
+            std::wstring fam = nm;
+            for (auto &c : fam) if (c == L'_') c = L' ';
+            outNames.push_back(std::move(fam));
+        }
+    } while (FindNextFileW(hf, &fd));
+    FindClose(hf);
+    std::sort(outNames.begin(), outNames.end());
+}
+static void loadDiskFonts()
+{
+    gUiFonts.clear();
+    gCodeFonts.clear();
+    std::wstring base1 = exeDir() + L"\\fonts";
+    std::wstring base2 = dirOfPath(exeDir()) + L"\\fonts";
+    std::wstring root = dirExistsW(base1) ? base1 : (dirExistsW(base2) ? base2 : L"");
+    if (!root.empty())
+    {
+        loadFontFolder(root + L"\\ui", gUiFonts);
+        loadFontFolder(root + L"\\code", gCodeFonts);
+    }
+    // Ensure Google Sans Code is always available in UI, Code, and Terminal font lists
+    auto ensureGsc = [](std::vector<std::wstring> &list) {
+        for (const auto &f : list) if (_wcsicmp(f.c_str(), L"Google Sans Code") == 0) return;
+        list.push_back(L"Google Sans Code");
+        std::sort(list.begin(), list.end());
+    };
+    ensureGsc(gUiFonts);
+    ensureGsc(gCodeFonts);
+}
 static void rebuildFonts()
 {
     if (gFontCode) DeleteObject(gFontCode);
     if (gFontBold) DeleteObject(gFontBold);
+    if (gFontTerm) DeleteObject(gFontTerm);
     if (gFontUI) DeleteObject(gFontUI);
     if (gFontTiny) DeleteObject(gFontTiny);
+    const wchar_t *uiFam = gSet.uiFont.empty() ? L"Google Sans Code" : gSet.uiFont.c_str();
+    const wchar_t *codeFam = gSet.codeFont.empty() ? L"Google Sans Code" : gSet.codeFont.c_str();
+    const wchar_t *termFam = gSet.termFont.empty() ? L"Google Sans Code" : gSet.termFont.c_str();
     int h = -MulDiv(gFontPt, gDpi, 72);
     gFontCode = CreateFontW(h, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                            FIXED_PITCH, L"Google Sans Code");
+                            FIXED_PITCH, codeFam);
     gFontBold = CreateFontW(h, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                            FIXED_PITCH, L"Google Sans Code");
+                            FIXED_PITCH, codeFam);
+    gFontTerm = CreateFontW(h, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                            FIXED_PITCH, termFam);
     gFontUI = CreateFontW(-MulDiv(10, gDpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                          DEFAULT_PITCH, L"Google Sans Code");
+                          DEFAULT_PITCH, uiFam);
     gFontTiny = CreateFontW(-MulDiv(8, gDpi, 72), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                            DEFAULT_PITCH, L"Google Sans Code");
+                            DEFAULT_PITCH, uiFam);
     HDC dc = GetDC(NULL);
     HGDIOBJ old = SelectObject(dc, gFontCode);
     TEXTMETRICW tm{};
@@ -775,6 +849,36 @@ static int activeSnipGroup()
     if (isSvgDoc()) return SNIP_SVG;
     return -1;
 }
+static bool isOpenGLContext()
+{
+    if (gProjMode >= 2) return true;
+    static std::wstring sGlRoot;
+    static int sGlMode = -1;
+    static bool sGlFolder = false;
+    if (sGlRoot != gExpRoot || sGlMode != gProjMode)
+    {
+        sGlRoot = gExpRoot; sGlMode = gProjMode; sGlFolder = false;
+        if (!gExpRoot.empty())
+        {
+            sGlFolder = dirExistsW(joinPath(gExpRoot, L"third_party\\glfw")) ||
+                        dirExistsW(joinPath(gExpRoot, L"third_party\\glad")) ||
+                        dirExistsW(joinPath(gExpRoot, L"include\\GLFW")) ||
+                        fileExists(joinPath(gExpRoot, L"libs\\glfw3.lib"));
+        }
+    }
+    if (sGlFolder) return true;
+    size_t lim = std::min<size_t>(120, ed.lines.size());
+    for (size_t i = 0; i < lim; i++)
+    {
+        const std::wstring &ln = ed.lines[i];
+        if (ln.find(L"GLFW/") != std::wstring::npos || ln.find(L"glad/") != std::wstring::npos ||
+            ln.find(L"<GL/") != std::wstring::npos || ln.find(L"glfwInit") != std::wstring::npos ||
+            ln.find(L"glClear") != std::wstring::npos || ln.find(L"GLuint") != std::wstring::npos ||
+            ln.find(L"glm/") != std::wstring::npos)
+            return true;
+    }
+    return false;
+}
 static void updateAutocomplete()
 {
     int grp = activeSnipGroup();
@@ -783,9 +887,11 @@ static void updateAutocomplete()
     ed.acList.clear();
     if (w.empty()) { ed.acOpen = false; return; }
     std::wstring lo = toLowerW(w);
+    bool allowGl = (grp == SNIP_CPP || grp == SNIP_OBJC) && isOpenGLContext();
     for (const auto &s : builtinSnippets())
     {
-        if (s.group != grp && !(grp == SNIP_OBJC && s.group == SNIP_CPP)) continue;
+        bool matchGrp = (s.group == grp) || (grp == SNIP_OBJC && s.group == SNIP_CPP) || (allowGl && s.group == SNIP_GL);
+        if (!matchGrp) continue;
         std::wstring_view tr(s.trigger);
         if (tr.size() >= lo.size() && _wcsnicmp(tr.data(), lo.data(), lo.size()) == 0)
             ed.acList.push_back(&s);
