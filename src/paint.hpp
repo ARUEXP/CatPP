@@ -807,10 +807,61 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             Pos bmA{-1, -1}, bmB{-1, -1};
             bool hasBM = (usesCBlockComments(ed.lang) || ed.lang == LANG_JSON) && gSet.bracketMatch && findMatchingBracket(ed.cur, bmA, bmB);
             if (!gRowClipRgn) gRowClipRgn = CreateRectRgn(0, 0, 1, 1);
-            COLORREF guideCol = blendRgb(edT.bgEditor, edT.muted, isLightEditor() ? 0.28f : 0.36f);
+            COLORREF guideCol = blendRgb(edT.bgEditor, edT.muted, isLightEditor() ? 0.24f : 0.30f);
+            COLORREF activeGuideRgb = blendRgb(edT.bgEditor, edT.text, isLightEditor() ? 0.62f : 0.70f);
             HGDIOBJ guideOld = SelectObject(dc, GetStockObject(DC_PEN));
             int prevIndent = -1;
             int lastGuideLine = -1, lastLeadCols = 0;
+            // Find the innermost enclosing {...} block for the cursor (cached by version/cursor/tabSize)
+            int activeOpenRow = -1, activeCloseRow = -1, activeGuideCol = -1;
+            if (gSet.indentGuides && foldSupportedLang() && !ed.lines.empty())
+            {
+                static uint64_t sAgVer = 0;
+                static int sAgRow = -1, sAgCol = -1, sAgTs = -1, sAgLang = -1;
+                static bool sAgBM = false;
+                static std::wstring sAgPath;
+                static int sAgOpen = -1, sAgClose = -1, sAgGuide = -1;
+                int tsAg = std::max(1, gSet.tabSize);
+                if (sAgVer != gEdVer || sAgRow != ed.cur.row || sAgCol != ed.cur.col || sAgTs != tsAg ||
+                    sAgBM != gSet.bracketMatch || sAgLang != (int)ed.lang || sAgPath != ed.path)
+                {
+                    sAgVer = gEdVer; sAgRow = ed.cur.row; sAgCol = ed.cur.col; sAgTs = tsAg;
+                    sAgBM = gSet.bracketMatch; sAgLang = (int)ed.lang; sAgPath = ed.path;
+                    sAgOpen = sAgClose = sAgGuide = -1;
+                    int loLim = std::max(0, ed.cur.row - 600);
+                    auto lineIndentCols = [&](int rowIdx) {
+                        int ic = 0;
+                        for (wchar_t ch : ed.lines[rowIdx])
+                        {
+                            if (ch == L' ') ic++;
+                            else if (ch == L'\t') ic = (ic / tsAg + 1) * tsAg;
+                            else break;
+                        }
+                        return (ic / tsAg) * tsAg;
+                    };
+                    // If cursor sits on a matching multiline (), [], or {} bracket, highlight that block itself
+                    if (hasBM && bmA.row != bmB.row)
+                    {
+                        int loR = std::min(bmA.row, bmB.row), hiR = std::max(bmA.row, bmB.row);
+                        sAgOpen = loR; sAgClose = hiR; sAgGuide = lineIndentCols(loR);
+                    }
+                    else
+                    {
+                        // Start at ed.cur.row so cursor on opening `{` or closing `}` highlights itself, not parent
+                        for (int rr = ed.cur.row; rr >= loLim; rr--)
+                        {
+                            if (ed.lines[rr].find(L'{') == std::wstring::npos) continue;
+                            int fe = foldEndLine(rr);
+                            if (fe >= ed.cur.row)
+                            {
+                                sAgOpen = rr; sAgClose = fe; sAgGuide = lineIndentCols(rr);
+                                break;
+                            }
+                        }
+                    }
+                }
+                activeOpenRow = sAgOpen; activeCloseRow = sAgClose; activeGuideCol = sAgGuide;
+            }
             std::unique_ptr<Graphics> foldG;
 
             // ONE SINGLE LOOP over visual rows: line number + code share exact y AND exact vertical clip [drawY0, drawY1]!
@@ -878,11 +929,12 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
                         lastLeadCols = leadCols;
                     }
                     SelectObject(dc, GetStockObject(DC_PEN));
-                    SetDCPenColor(dc, guideCol);
+                    bool inActiveBlock = (activeOpenRow >= 0 && r > activeOpenRow && r < activeCloseRow);
                     for (int col = 0; col + ts <= lastLeadCols; col += ts)
                     {
                         int gx = codeX + col * gCharW - ck.scrollX;
                         if (gx < codeX) continue;
+                        SetDCPenColor(dc, (inActiveBlock && col == activeGuideCol) ? activeGuideRgb : guideCol);
                         MoveToEx(dc, gx, rowTop, NULL);
                         LineTo(dc, gx, rowTop + gLineH);
                     }

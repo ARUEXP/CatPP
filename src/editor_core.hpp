@@ -727,9 +727,20 @@ static void updateAutocomplete()
     {
         if (s.group != grp && !(grp == SNIP_OBJC && s.group == SNIP_CPP)) continue;
         std::wstring_view tr(s.trigger);
-        if (tr.size() >= lo.size() && tr.substr(0, lo.size()) == lo)
+        if (tr.size() >= lo.size() && _wcsnicmp(tr.data(), lo.data(), lo.size()) == 0)
             ed.acList.push_back(&s);
     }
+    // Whole single-line syntax snippets come before multi-line group/block snippets;
+    // then prefer exact case-sensitive prefix match, then shorter triggers.
+    std::stable_sort(ed.acList.begin(), ed.acList.end(), [&](const Snippet *a, const Snippet *b) {
+        bool aExact = (wcsncmp(a->trigger, w.c_str(), w.size()) == 0);
+        bool bExact = (wcsncmp(b->trigger, w.c_str(), w.size()) == 0);
+        if (aExact != bExact) return aExact;
+        bool aGrp = (wcschr(a->tpl, L'\n') != nullptr);
+        bool bGrp = (wcschr(b->tpl, L'\n') != nullptr);
+        if (aGrp != bGrp) return !aGrp;
+        return wcslen(a->trigger) < wcslen(b->trigger);
+    });
     ed.acOpen = !ed.acList.empty();
     if (ed.acSel >= (int)ed.acList.size()) ed.acSel = 0;
 }
