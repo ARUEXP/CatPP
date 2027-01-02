@@ -223,10 +223,12 @@ static inline COLORREF edAccentCol() { return isMixedLightEd() ? RGB(39, 40, 34)
 static inline COLORREF selTextCol() { return isLightTheme() ? RGB(20, 20, 24) : RGB(255, 255, 255); }
 static inline COLORREF selMutedCol() { return isLightTheme() ? RGB(82, 82, 90) : RGB(225, 225, 225); }
 static inline COLORREF accentHoverCol() { return isLightTheme() ? RGB(14, 14, 18) : RGB(255, 255, 255); }
-static inline Color sbThumbColor(bool hot, bool lightSurface = false)
+static inline Color sbThumbColor(bool hot, bool lightSurface = false, float alpha = 1.0f)
 {
     bool lt = lightSurface || isLightTheme();
-    return lt ? Color(hot ? 140 : 68, 0, 0, 0) : Color(hot ? 145 : 64, 255, 255, 255);
+    BYTE base = lt ? (hot ? 140 : 68) : (hot ? 145 : 64);
+    BYTE a = (BYTE)std::clamp((int)lroundf(base * std::clamp(alpha, 0.0f, 1.0f)), 0, 255);
+    return lt ? Color(a, 0, 0, 0) : Color(a, 255, 255, 255);
 }
 
 // ---------------------------------------------------------------------------

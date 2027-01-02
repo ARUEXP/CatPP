@@ -382,17 +382,20 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (gQuickOpen) easeScroll(gQuickScrollAnim, (double)gQuickScroll, otherAnim);
         if (gStartOpen && gStartPage == 1) easeScroll(gStartScrollAnim, (double)gStartScroll, otherAnim);
         if (hasDocPreview() && gDocPreview && isMdDoc()) easeScroll(gMdScrollAnim, (double)gMdScroll, otherAnim);
-        // Smooth fade for hover-only top-right Code | Preview toggle
-        {
-            float tgtA = (hasDocPreview() && gPrevHoverZone) ? 1.0f : 0.0f;
-            if (fabsf(tgtA - gPrevToggleAlpha) > 0.008f)
+        // Smooth fade for hover-only top-right Code | Preview toggle & auto-hiding scrollbars
+        auto easeFade = [&](float &a, float tgt) {
+            if (fabsf(tgt - a) > 0.008f)
             {
-                gPrevToggleAlpha += (tgtA - gPrevToggleAlpha) * (1.0f - expf(-20.0f * dt));
-                if (fabsf(tgtA - gPrevToggleAlpha) < 0.015f) gPrevToggleAlpha = tgtA;
+                a += (tgt - a) * (1.0f - expf(-16.0f * dt));
+                if (fabsf(tgt - a) < 0.015f) a = tgt;
                 otherAnim = true; needPaint = true;
             }
-            else if (gPrevToggleAlpha != tgtA) { gPrevToggleAlpha = tgtA; otherAnim = true; needPaint = true; }
-        }
+            else if (a != tgt) { a = tgt; otherAnim = true; needPaint = true; }
+        };
+        easeFade(gPrevToggleAlpha, (hasDocPreview() && gPrevHoverZone) ? 1.0f : 0.0f);
+        easeFade(gEdSbAlpha, (gEdSbNear || gEdSbDrag) ? 1.0f : 0.0f);
+        easeFade(gExpSbAlpha, (gExpSbNear || gExpSbDrag) ? 1.0f : 0.0f);
+        easeFade(gMdSbAlpha, (gMdSbNear || gMdSbDrag) ? 1.0f : 0.0f);
         // Auto-reload Markdown/SVG from disk every ~0.5s when clean and viewing Preview
         if (!IsIconic(h) && hasDocPreview() && gDocPreview && !ed.path.empty() && !ed.dirty && (now - gLastAutoReloadSec) >= 0.5)
         {
@@ -734,6 +737,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         gExpResizing = gSecResizing = false;
         gExpDockDrag = gExpDockActive = gSecDockDrag = gSecDockActive = false;
         gFlcPanning = false; gSvgPanning = false; gMdSbDrag = false;
+        gPickPinDragIdx = -1; gPickPinDropIdx = -1; gPickPinDragging = false;
         gOutSel.dragging = false;
         for (auto &tp : gTermTabs) if (tp) tp->sel.dragging = false;
         return 0;
@@ -1076,8 +1080,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                     }
                     else if (ph.second >= 100 && ph.second - 100 < (int)gPickQuickPaths.size())
                     {
-                        gPickPathEdit = false; gPickFileEdit = false;
-                        loadPickerDir(gPickQuickPaths[ph.second - 100]);
+                        gPickPinDragIdx = ph.second - 100;
+                        gPickPinDragStartX = mx;
+                        gPickPinDragging = false;
+                        gPickPinDropIdx = -1;
+                        SetCapture(h);
+                        InvalidateRect(h, NULL, FALSE); return 0;
                     }
                     InvalidateRect(h, NULL, FALSE); return 0;
                 }
@@ -1429,9 +1437,25 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                         }
                         else
                         {
+                            DWORD tk = GetTickCount();
+                            bool isDbl = (!gExpLastClickPath.empty() && gExpLastClickPath == k && (tk - gExpLastClickTick) < GetDoubleClickTime());
                             gExpSelSet.clear(); gExpSelSet.insert(k); gExpSelIdx = idx; gExpAnchorPath = k;
-                            if (list[idx].dir) toggleExpFolder(idx);
-                            else { loadFileByPath(list[idx].path); gExpFocus = true; }
+                            if (list[idx].dir)
+                            {
+                                gExpLastClickPath.clear(); gExpLastClickTick = 0;
+                                toggleExpFolder(idx);
+                            }
+                            else if (isDbl && fileExtLower(list[idx].path) == L"exe")
+                            {
+                                gExpLastClickPath.clear(); gExpLastClickTick = 0;
+                                INT_PTR sr = (INT_PTR)ShellExecuteW(h, L"open", list[idx].path.c_str(), NULL, dirOfPath(list[idx].path).c_str(), SW_SHOWNORMAL);
+                                if (sr <= 32) showAppModal(L"Could not launch executable:\r\n" + list[idx].path, L"CatPP", MB_OK | MB_ICONERROR);
+                            }
+                            else
+                            {
+                                gExpLastClickPath = k; gExpLastClickTick = tk;
+                                loadFileByPath(list[idx].path); gExpFocus = true;
+                            }
                         }
                         InvalidateRect(h, NULL, FALSE);
                     }
@@ -1805,6 +1829,25 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         else if (gPickOpen)
         {
+            if (gPickPinDragIdx >= 0)
+            {
+                if (!gPickPinDragging && abs(mx - gPickPinDragStartX) > dpx(6)) gPickPinDragging = true;
+                if (gPickPinDragging)
+                {
+                    int nPills = (int)gPickQuickPaths.size();
+                    int nd = nPills;
+                    for (const auto &ph : gPickHits)
+                    {
+                        if (ph.second >= 100 && ph.second < 100 + nPills)
+                        {
+                            int mid = (ph.first.left + ph.first.right) / 2;
+                            if (mx < mid) { nd = ph.second - 100; break; }
+                        }
+                    }
+                    if (nd != gPickPinDropIdx) { gPickPinDropIdx = nd; InvalidateRect(h, NULL, FALSE); }
+                }
+                return 0;
+            }
             if (gSlnPillHover) { gSlnPillHover = false; InvalidateRect(h, NULL, FALSE); }
             if (PtInRect(&gPickRc, pt))
             {
@@ -1911,6 +1954,21 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         else if (PtInRect(&gMdSbTrack, pt)) nsb = 3;
         else if (PtInRect(&gEdSbTrack, pt)) nsb = 1;
+        {
+            bool overlayOpen = (gQuickOpen || gShortcutsOpen || gMenuOpen >= 0 || gSettingsOpen || gPickOpen || gStartOpen || gInst.open || gCtxOpen != 0 || gModal.active);
+            if (overlayOpen)
+                gEdSbNear = gExpSbNear = gMdSbNear = false;
+            else
+            {
+                int nearPad = dpx(32);
+                RECT edNear = {gEdSbTrack.left - nearPad, gEdSbTrack.top, gEdSbTrack.right, gEdSbTrack.bottom};
+                RECT expNear = {gExpSbTrack.left - nearPad, gExpSbTrack.top, gExpSbTrack.right, gExpSbTrack.bottom};
+                RECT mdNear = {gMdSbTrack.left - nearPad, gMdSbTrack.top, gMdSbTrack.right, gMdSbTrack.bottom};
+                gEdSbNear = (gEdSbTrack.right > gEdSbTrack.left) && PtInRect(&edNear, pt);
+                gExpSbNear = (gExpSbTrack.right > gExpSbTrack.left) && PtInRect(&expNear, pt);
+                gMdSbNear = (gMdSbTrack.right > gMdSbTrack.left) && PtInRect(&mdNear, pt);
+            }
+        }
         if (my >= topBarH() && gSlnPillHover) gSlnPillHover = false;
         if (!PtInRect(&gTabBarRc, pt) && (gFileTabHover != -1 || gFileTabCloseHover != -1))
         { gFileTabHover = gFileTabCloseHover = -1; InvalidateRect(h, &gTabBarRc, FALSE); }
@@ -1925,14 +1983,61 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     case WM_MOUSELEAVE:
         gMouseTrack = false;
-        if (gTopHover != -1 || gSetHover != -1 || gMenuHover != -1 || gExpHover != -1 || gExpBtnHover != -1 || gCtxHover != -1 || gSbHover != 0 || gSecHover != -1 || gPickHover != -1 || gPickBtnHover != -1 || gStartHover != -1 || gStartGlVerHover != -1 || gInst.hover != -1 || gPrevHoverZone || gSlnPillHover || gFileTabHover != -1 || gFileTabCloseHover != -1)
+        if (gTopHover != -1 || gSetHover != -1 || gMenuHover != -1 || gExpHover != -1 || gExpBtnHover != -1 || gCtxHover != -1 || gSbHover != 0 || gSecHover != -1 || gPickHover != -1 || gPickBtnHover != -1 || gStartHover != -1 || gStartGlVerHover != -1 || gInst.hover != -1 || gPrevHoverZone || gSlnPillHover || gFileTabHover != -1 || gFileTabCloseHover != -1 || gEdSbNear || gExpSbNear || gMdSbNear)
         {
             gTopHover = gSetHover = gMenuHover = gExpHover = gExpBtnHover = gCtxHover = gSecHover = gPickHover = gPickBtnHover = gStartHover = gStartGlVerHover = gInst.hover = gFileTabHover = gFileTabCloseHover = -1;
             gSbHover = 0; gPrevHoverZone = false; gSlnPillHover = false;
+            gEdSbNear = gExpSbNear = gMdSbNear = false;
             InvalidateRect(h, NULL, FALSE);
         }
         return 0;
     case WM_LBUTTONUP:
+        if (gPickPinDragIdx >= 0)
+        {
+            int srcQ = gPickPinDragIdx, dstQ = gPickPinDropIdx;
+            bool dragged = gPickPinDragging;
+            gPickPinDragIdx = -1; gPickPinDropIdx = -1; gPickPinDragging = false;
+            ReleaseCapture();
+            if (srcQ < (int)gPickQuickPaths.size())
+            {
+                if (dragged && dstQ >= 0 && dstQ != srcQ && dstQ != srcQ + 1)
+                {
+                    auto findPin = [&](const std::wstring &p) -> int {
+                        for (size_t i = 0; i < gSet.pinnedDirs.size(); i++)
+                            if (_wcsicmp(gSet.pinnedDirs[i].c_str(), p.c_str()) == 0) return (int)i;
+                        return -1;
+                    };
+                    int sIdx = findPin(gPickQuickPaths[srcQ]);
+                    if (sIdx >= 0)
+                    {
+                        std::wstring moved = gSet.pinnedDirs[sIdx];
+                        int insIdx = (int)gSet.pinnedDirs.size();
+                        if (dstQ < (int)gPickQuickPaths.size())
+                        {
+                            int dIdx = findPin(gPickQuickPaths[dstQ]);
+                            if (dIdx >= 0) insIdx = dIdx;
+                        }
+                        else if (!gPickQuickPaths.empty())
+                        {
+                            int lastIdx = findPin(gPickQuickPaths.back());
+                            if (lastIdx >= 0) insIdx = lastIdx + 1;
+                        }
+                        gSet.pinnedDirs.erase(gSet.pinnedDirs.begin() + sIdx);
+                        if (sIdx < insIdx) insIdx--;
+                        insIdx = std::clamp(insIdx, 0, (int)gSet.pinnedDirs.size());
+                        gSet.pinnedDirs.insert(gSet.pinnedDirs.begin() + insIdx, moved);
+                        gSet.pinnedSet = true;
+                        saveSettings();
+                    }
+                }
+                else if (!dragged)
+                {
+                    gPickPathEdit = false; gPickFileEdit = false;
+                    loadPickerDir(gPickQuickPaths[srcQ]);
+                }
+            }
+            InvalidateRect(h, NULL, FALSE); return 0;
+        }
         if (gSetSliderDrag) { gSetSliderDrag = 0; saveSettings(); ReleaseCapture(); InvalidateRect(h, NULL, FALSE); return 0; }
         if (gFlcPanning || gSvgPanning) { gFlcPanning = gSvgPanning = false; ReleaseCapture(); return 0; }
         if (gSecResizing) { gSecResizing = false; saveSettings(); ReleaseCapture(); return 0; }
@@ -2984,8 +3089,38 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (ed.isBinary || (ed.flcType != 0 && !gFlcSource) || (hasDocPreview() && gDocPreview)) return 0;
         if (w == VK_F3) { jumpFind(shift); InvalidateRect(h, NULL, FALSE); return 0; }
-        if (w == VK_LEFT) { if (ed.cur.col > 0) ed.cur.col = prevCodePoint(ed.lines[ed.cur.row], ed.cur.col); else if (ed.cur.row > 0) { ed.cur.row--; ed.cur.col = (int)ed.lines[ed.cur.row].size(); } if (!shift) ed.anc = ed.cur; ed.acOpen = false; }
-        else if (w == VK_RIGHT) { if (ed.cur.col < (int)ed.lines[ed.cur.row].size()) ed.cur.col = nextCodePoint(ed.lines[ed.cur.row], ed.cur.col); else if (ed.cur.row + 1 < (int)ed.lines.size()) { ed.cur.row++; ed.cur.col = 0; } if (!shift) ed.anc = ed.cur; ed.acOpen = false; }
+        auto allLeadingSpaces = [](const std::wstring &s, int upto) {
+            for (int i = 0; i < upto && i < (int)s.size(); i++) if (s[i] != L' ') return false;
+            return true;
+        };
+        if (w == VK_LEFT)
+        {
+            std::wstring &ln = ed.lines[ed.cur.row];
+            int ts = std::max(1, gSet.tabSize);
+            if (ed.cur.col > 0)
+            {
+                if (allLeadingSpaces(ln, ed.cur.col)) ed.cur.col = ((ed.cur.col - 1) / ts) * ts;
+                else ed.cur.col = prevCodePoint(ln, ed.cur.col);
+            }
+            else if (ed.cur.row > 0) { ed.cur.row--; ed.cur.col = (int)ed.lines[ed.cur.row].size(); }
+            if (!shift) ed.anc = ed.cur;
+            ed.acOpen = false;
+        }
+        else if (w == VK_RIGHT)
+        {
+            std::wstring &ln = ed.lines[ed.cur.row];
+            int ts = std::max(1, gSet.tabSize);
+            if (ed.cur.col < (int)ln.size())
+            {
+                int step = ts - (ed.cur.col % ts);
+                bool canJump = allLeadingSpaces(ln, ed.cur.col) && (ed.cur.col + step <= (int)ln.size());
+                if (canJump) for (int k = 0; k < step; k++) if (ln[ed.cur.col + k] != L' ') { canJump = false; break; }
+                ed.cur.col = canJump ? (ed.cur.col + step) : nextCodePoint(ln, ed.cur.col);
+            }
+            else if (ed.cur.row + 1 < (int)ed.lines.size()) { ed.cur.row++; ed.cur.col = 0; }
+            if (!shift) ed.anc = ed.cur;
+            ed.acOpen = false;
+        }
         else if (w == VK_UP) { if (ed.cur.row > 0) ed.cur.row--; clampPos(ed.cur); if (!shift) ed.anc = ed.cur; }
         else if (w == VK_DOWN) { if (ed.cur.row + 1 < (int)ed.lines.size()) ed.cur.row++; clampPos(ed.cur); if (!shift) ed.anc = ed.cur; }
         else if (w == VK_HOME)
@@ -3102,10 +3237,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 else if (ed.cur.col > 0)
                 {
                     std::wstring &ln = ed.lines[ed.cur.row];
+                    int ts = std::max(1, gSet.tabSize);
                     // Smart pair delete between empty (), [], {}, "", ''
                     if (gSet.autoClose && ed.cur.col < (int)ln.size() && closePair(ln[ed.cur.col - 1]) == ln[ed.cur.col])
                         ln.erase(ed.cur.col, 1);
-                    ed.cur.col = eraseBeforeCodePoint(ln, ed.cur.col);
+                    if (allLeadingSpaces(ln, ed.cur.col))
+                    {
+                        int to = ((ed.cur.col - 1) / ts) * ts;
+                        ln.erase(to, ed.cur.col - to);
+                        ed.cur.col = to;
+                    }
+                    else ed.cur.col = eraseBeforeCodePoint(ln, ed.cur.col);
                     ed.anc = ed.cur; ed.dirty = true; gVisValid = false; ed.blockCacheValid = false; gEdVer++;
                 }
                 else if (ed.cur.row > 0)
@@ -3126,7 +3268,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 pushUndo();
                 if (hasSel()) deleteSelection();
-                else if (ed.cur.col < (int)ed.lines[ed.cur.row].size()) { ed.cur.col = eraseAtCodePoint(ed.lines[ed.cur.row], ed.cur.col); ed.dirty = true; gVisValid = false; ed.blockCacheValid = false; gEdVer++; }
+                else if (ed.cur.col < (int)ed.lines[ed.cur.row].size())
+                {
+                    std::wstring &ln = ed.lines[ed.cur.row];
+                    int ts = std::max(1, gSet.tabSize);
+                    int step = ts - (ed.cur.col % ts);
+                    bool canDel = allLeadingSpaces(ln, ed.cur.col) && (ed.cur.col + step <= (int)ln.size());
+                    if (canDel) for (int k = 0; k < step; k++) if (ln[ed.cur.col + k] != L' ') { canDel = false; break; }
+                    if (canDel) ln.erase(ed.cur.col, step);
+                    else ed.cur.col = eraseAtCodePoint(ln, ed.cur.col);
+                    ed.dirty = true; gVisValid = false; ed.blockCacheValid = false; gEdVer++;
+                }
                 else if (ed.cur.row + 1 < (int)ed.lines.size()) { ed.lines[ed.cur.row] += ed.lines[ed.cur.row + 1]; ed.lines.erase(ed.lines.begin() + ed.cur.row + 1); shiftFolds(ed.cur.row + 1, -1); ed.dirty = true; gVisValid = false; ed.blockCacheValid = false; gEdVer++; }
                 updateAutocomplete();
             }

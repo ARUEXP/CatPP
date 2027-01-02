@@ -552,10 +552,13 @@ static void drawMdPreview(HDC dc, const RECT &er, const ThemeColors &t)
         int thH = std::min(viewH, std::max(dpx(28), viewH * viewH / gMdTotalH));
         int thY = top + (int)((viewH - thH) * std::clamp(gMdScrollAnim / std::max(1, maxScroll), 0.0, 1.0));
         gMdSbThumb = {sbX, thY, sbX + sbW, thY + thH};
-        Graphics sg(dc); sg.SetSmoothingMode(SmoothingModeAntiAlias);
-        GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, (float)(sbW / 2.0f));
-        SolidBrush sb(sbThumbColor(gSbHover == 3 || gMdSbDrag, isLightEditor()));
-        sg.FillPath(&sb, &gp);
+        if (gMdSbAlpha > 0.01f)
+        {
+            Graphics sg(dc); sg.SetSmoothingMode(SmoothingModeAntiAlias);
+            GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, (float)(sbW / 2.0f));
+            SolidBrush sb(sbThumbColor(gSbHover == 3 || gMdSbDrag, isLightEditor(), gMdSbAlpha));
+            sg.FillPath(&sb, &gp);
+        }
     }
 }
 

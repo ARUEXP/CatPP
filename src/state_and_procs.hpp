@@ -254,6 +254,8 @@ static bool gEdCacheValid = false;
 static RECT gPickRc{}, gPickListRc{}, gPickPathRc{}, gPickFileRc{};
 static std::vector<std::pair<RECT, int>> gPickHits; // 1=Open/Save, 2=Cancel, 100+i=quick, 200+i=breadcrumb
 static std::vector<std::wstring> gPickQuickPaths, gPickCrumbPaths;
+static int gPickPinDragIdx = -1, gPickPinDropIdx = -1, gPickPinDragStartX = 0;
+static bool gPickPinDragging = false;
 // In-app modal message / confirm popup (replaces MessageBoxW)
 struct AppModalState
 {
@@ -378,6 +380,10 @@ static bool gEdSbDrag = false, gExpSbDrag = false;
 static int gSbGrabY = 0, gSbHover = 0; // 1=ed, 2=exp
 static double gSbGrabScroll = 0.0;
 static RECT gEdSbTrack{}, gEdSbThumb{}, gExpSbTrack{}, gExpSbThumb{};
+static float gEdSbAlpha = 0.0f, gExpSbAlpha = 0.0f, gMdSbAlpha = 0.0f;
+static bool gEdSbNear = false, gExpSbNear = false, gMdSbNear = false;
+static std::wstring gExpLastClickPath;
+static DWORD gExpLastClickTick = 0;
 static int gCtxOpen = 0, gCtxX = 0, gCtxY = 0, gCtxHover = -1, gCtxExpIdx = -1; // 1=editor, 2=explorer, 3=shell picker
 static std::vector<std::pair<RECT, int>> gCtxHits;
 static std::unique_ptr<Image> gPreviewImg;
@@ -463,7 +469,6 @@ static bool gPendingRefreshExp = false;
 struct RecentProject { std::wstring name, path, label; };
 struct GlVerOpt { const wchar_t *label, *apiVer, *profile, *glslVer; int maj, min; };
 static const GlVerOpt kGlVers[] = {
-    {L"3.3 Core",          L"3.3", L"core",          L"330 core",          3, 3},
     {L"4.6 Core",          L"4.6", L"core",          L"460 core",          4, 6},
     {L"4.5 Core",          L"4.5", L"core",          L"450 core",          4, 5},
     {L"4.4 Core",          L"4.4", L"core",          L"440 core",          4, 4},
@@ -471,8 +476,9 @@ static const GlVerOpt kGlVers[] = {
     {L"4.2 Core",          L"4.2", L"core",          L"420 core",          4, 2},
     {L"4.1 Core",          L"4.1", L"core",          L"410 core",          4, 1},
     {L"4.0 Core",          L"4.0", L"core",          L"400 core",          4, 0},
-    {L"3.2 Core",          L"3.2", L"core",          L"150 core",          3, 2},
+    {L"3.3 Core",          L"3.3", L"core",          L"330 core",          3, 3},
     {L"3.3 Compatibility", L"3.3", L"compatibility", L"330 compatibility", 3, 3},
+    {L"3.2 Core",          L"3.2", L"core",          L"150 core",          3, 2},
 };
 static const int kNumGlVers = (int)(sizeof(kGlVers) / sizeof(kGlVers[0]));
 static std::vector<RecentProject> gRecentProjects;
@@ -480,7 +486,7 @@ static bool gStartOpen = false;
 static int gStartPage = 0;      // 0=Create New Project, 1=Open a Project
 static int gStartType = 2;      // 0=Python, 1=C++, 2=OpenGL
 static int gStartGlMode = 1;    // 0=CMake C++, 1=VS C++, 2=manual
-static int gStartGlVer = 0;     // index in kGlVers (0 = 3.3 Core)
+static int gStartGlVer = 7;     // index in kGlVers (7 = 3.3 Core)
 static bool gStartGlVerDrop = false;
 static int gStartGlVerHover = -1;
 static bool gStartUseLightweight = true; // default lightweight (no VS IDE required)

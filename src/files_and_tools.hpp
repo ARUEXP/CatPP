@@ -94,6 +94,7 @@ static void openRecentProject(RecentProject rp)
 static void closePicker()
 {
     gPickOpen = false; gPickPathEdit = false; gPickFileEdit = false; gPickSave = false;
+    gPickPinDragIdx = -1; gPickPinDropIdx = -1; gPickPinDragging = false;
     if (gStartPickForDir || gStartPickForOpen)
     {
         gStartOpen = true;

@@ -1033,10 +1033,13 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             int thH = std::max(dpx(28), (int)(vh * (vh / (totalH + std::min(std::max(0, vh - gLineH), gLineH * 4)))));
             int thY = er.top + (int)((vh - thH) * std::clamp(ed.scrollY / maxY, 0.0, 1.0));
             gEdSbThumb = {sbX, thY, sbX + sbW, thY + thH};
-            Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
-            GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, (float)(sbW / 2.0f));
-            SolidBrush sb(sbThumbColor(gSbHover == 1 || gEdSbDrag, isLightEditor()));
-            sbg.FillPath(&sb, &gp);
+            if (gEdSbAlpha > 0.01f)
+            {
+                Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
+                GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, (float)(sbW / 2.0f));
+                SolidBrush sb(sbThumbColor(gSbHover == 1 || gEdSbDrag, isLightEditor(), gEdSbAlpha));
+                sbg.FillPath(&sb, &gp);
+            }
         }
     }
 
@@ -1522,10 +1525,13 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             int maxS = std::max(1, (int)disp.size() - vis);
             int thY = y0 + (int)((trackH - thH) * std::clamp(gExpScrollAnim / maxS, 0.0, 1.0));
             gExpSbThumb = {sbX, thY, sbX + sbW, thY + thH};
-            Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
-            GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, (float)(sbW / 2.0f));
-            SolidBrush sb(sbThumbColor(gSbHover == 2 || gExpSbDrag));
-            sbg.FillPath(&sb, &gp);
+            if (gExpSbAlpha > 0.01f)
+            {
+                Graphics sbg(dc); sbg.SetSmoothingMode(SmoothingModeAntiAlias);
+                GraphicsPath gp; addRoundRectPath(gp, (float)sbX, (float)thY, (float)sbW, (float)thH, (float)(sbW / 2.0f));
+                SolidBrush sb(sbThumbColor(gSbHover == 2 || gExpSbDrag, false, gExpSbAlpha));
+                sbg.FillPath(&sb, &gp);
+            }
         }
 
         if (gExpDockActive)
@@ -2496,12 +2502,26 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             RECT qr{qx, qy, qx + qw, qy + qh};
             int id = 100 + (int)gPickQuickPaths.size();
             bool act = (_wcsicmp(curNorm.c_str(), target.c_str()) == 0);
-            roundFill(dc, qr, dpx(6), act ? t.selBg : (gPickBtnHover == id ? t.lineHl : t.bgEditor), t.border);
-            SetTextColor(dc, (act || gPickBtnHover == id) ? t.text : t.muted);
+            bool isDragged = (gPickPinDragging && gPickPinDragIdx == (id - 100));
+            COLORREF pillFill = act ? t.selBg : ((gPickBtnHover == id && !gPickPinDragging) ? t.lineHl : t.bgEditor);
+            COLORREF pillTxt = isDragged ? t.muted : ((act || gPickBtnHover == id) ? t.text : t.muted);
+            roundFill(dc, qr, dpx(6), pillFill, isDragged ? t.accent : t.border);
+            SetTextColor(dc, pillTxt);
             DrawTextW(dc, lbl.c_str(), -1, &qr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             gPickHits.push_back({qr, id});
             gPickQuickPaths.push_back(target);
             qx += qw + dpx(6);
+        }
+        if (gPickPinDragging && gPickPinDropIdx >= 0 && !gPickQuickPaths.empty())
+        {
+            int nPills = (int)gPickQuickPaths.size();
+            int barX = px + dpx(20) - dpx(3);
+            for (const auto &pht : gPickHits)
+            {
+                if (pht.second == 100 + gPickPinDropIdx) { barX = pht.first.left - dpx(4); break; }
+                if (pht.second == 100 + nPills - 1 && gPickPinDropIdx >= nPills) barX = pht.first.right + dpx(2);
+            }
+            fillRectFast(dc, {barX, qy + dpx(2), barX + std::max(2, dpx(2)), qy + qh - dpx(2)}, t.accent);
         }
         roundFill(dc, pinRc, dpx(6), gPickBtnHover == 300 ? t.lineHl : t.bgEditor, curPinned ? t.accent : t.border);
         SetTextColor(dc, (curPinned || gPickBtnHover == 300) ? t.text : t.muted);

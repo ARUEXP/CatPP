@@ -585,7 +585,7 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         // OpenGL (manual / CMake C++ / VS C++)
         CreateDirectoryW(joinPath(pRoot, L"src").c_str(), NULL);
         CreateDirectoryW(joinPath(pRoot, L"include").c_str(), NULL);
-        CreateDirectoryW(joinPath(pRoot, L"libs").c_str(), NULL);
+        if (job->glMode != 0) CreateDirectoryW(joinPath(pRoot, L"libs").c_str(), NULL);
         CreateDirectoryW(joinPath(pRoot, L"third_party").c_str(), NULL);
         const GlVerOpt &gv = kGlVers[std::clamp(job->glVer, 0, kNumGlVers - 1)];
         bool isCompat = (wcscmp(gv.profile, L"compatibility") == 0);

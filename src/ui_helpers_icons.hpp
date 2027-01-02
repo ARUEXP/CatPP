@@ -30,7 +30,7 @@ static std::wstring expDisplayName(const std::wstring &dir)
 static void saveSettings();
 static std::wstring expKey(const std::wstring &p) { return toLowerW(normDir(p)); }
 static bool isExpSelected(const std::wstring &p) { return gExpSelSet.count(expKey(p)) != 0; }
-static void clearExpSel() { gExpSelSet.clear(); gExpSelIdx = -1; gExpAnchorPath.clear(); }
+static void clearExpSel() { gExpSelSet.clear(); gExpSelIdx = -1; gExpAnchorPath.clear(); gExpLastClickPath.clear(); gExpLastClickTick = 0; }
 static int expFindIdxByKey(const std::vector<ExpEntry> &list, const std::wstring &key)
 {
     if (key.empty()) return -1;
@@ -257,6 +257,7 @@ static std::vector<std::wstring> defaultPinnedDirs()
         DWORD a = GetFileAttributesW(d.c_str());
         if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) out.push_back(normDir(d));
     };
+    pushIfDir(L"C:\\");
     wchar_t prof[MAX_PATH] = {};
     if (GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH) > 0)
     {
@@ -266,7 +267,6 @@ static std::vector<std::wstring> defaultPinnedDirs()
         pushIfDir(hp + L"\\Downloads");
         pushIfDir(hp + L"\\Desktop");
     }
-    pushIfDir(L"C:\\");
     return out;
 }
 static std::wstring quickPinLabel(const std::wstring &target)
