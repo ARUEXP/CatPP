@@ -28,6 +28,9 @@ CatPP_gpp_path.txt
 .freebuff/
 *.log
 
+# Local AST cache
+graphify-out/
+
 # Windows thumbnail and directory artifacts
 Thumbs.db
 Desktop.ini

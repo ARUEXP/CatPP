@@ -266,6 +266,8 @@ static wchar_t closePair(wchar_t c)
 }
 static bool isCloseDelim(wchar_t c) { return c == L')' || c == L']' || c == L'}' || c == L'"' || c == L'\''; }
 
+static bool isRawStringStart(std::wstring_view ln, size_t i, std::wstring &outDelim, size_t &outBodyStart);
+static size_t findRawStringEnd(std::wstring_view ln, size_t from, std::wstring_view delim);
 static bool findMatchingBracket(Pos from, Pos &outA, Pos &outB)
 {
     bool hasLex = (ed.blockCacheValid && ed.lexAt.size() == ed.lines.size());
@@ -299,6 +301,18 @@ static bool findMatchingBracket(Pos from, Pos &outA, Pos &outB)
             {
                 if (i == col) return false;
                 blk = true; i++; continue;
+            }
+            if ((ed.lang == LANG_CPP || ed.lang == LANG_OBJC) && c == L'R')
+            {
+                std::wstring dm; size_t bs = 0;
+                if (isRawStringStart(ln, (size_t)i, dm, bs))
+                {
+                    size_t endR = findRawStringEnd(ln, bs, dm);
+                    if (endR == std::wstring::npos || col < (int)(endR + 1 + dm.size() + 1))
+                        return false;
+                    i = (int)(endR + 1 + dm.size());
+                    continue;
+                }
             }
             if (ed.lang != LANG_JSON && c == L'\'' && i > 0 && i + 1 < (int)ln.size() && iswalnum(ln[i - 1]) && iswalnum(ln[i + 1]))
                 continue;
