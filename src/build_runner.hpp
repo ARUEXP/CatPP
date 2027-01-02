@@ -571,6 +571,22 @@ static DWORD WINAPI runWorkerProc(LPVOID param)
         }
         if (job->projType == 1)
         {
+            if (job->glMode == 0)
+            {
+                std::wstring mainCpp = joinPath(pRoot, L"main.cpp");
+                if (!fileExists(mainCpp))
+                    writeUtf8Atomic(mainCpp,
+                        "#include <iostream>\n"
+                        "using std::cout;\n"
+                        "using std::cin;\n\n"
+                        "int main() {\n"
+                        "    cout << \"Hello World!\";\n"
+                        "    return 0;\n"
+                        "}\n");
+                push("[project ready] " + utf8(pRoot) + " (" + utf8(lbl) + ")\nPress Ctrl+R to compile & run main.cpp.\n");
+                queueOpen(mainCpp);
+                finish(0); return 0;
+            }
             CreateDirectoryW(joinPath(pRoot, L"src").c_str(), NULL);
             CreateDirectoryW(joinPath(pRoot, L"include").c_str(), NULL);
             std::wstring mainCpp = joinPath(pRoot, L"src\\main.cpp");

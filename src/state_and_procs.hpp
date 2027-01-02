@@ -486,6 +486,7 @@ static std::vector<RecentProject> gRecentProjects;
 static bool gStartOpen = false;
 static int gStartPage = 0;      // 0=Create New Project, 1=Open a Project
 static int gStartType = 2;      // 0=Python, 1=C++, 2=OpenGL
+static int gStartCppMode = 0;   // 0=Normal (root main.cpp), 1=CMake
 static int gStartGlMode = 1;    // 0=CMake C++, 1=VS C++, 2=manual
 static int gStartGlVer = 7;     // index in kGlVers (7 = 3.3 Core)
 static bool gStartGlVerDrop = false;
@@ -1174,7 +1175,7 @@ static std::wstring defaultProjectsDir()
 static std::wstring projectLabelFor(int pType, int glMode)
 {
     if (pType == 0) return L"Python";
-    if (pType == 1) return L"C++";
+    if (pType == 1) return (glMode == 0) ? L"C++ (Normal)" : L"C++ (CMake)";
     if (glMode == 0) return L"OpenGL (CMake C++)";
     if (glMode == 1) return L"OpenGL (VS C++)";
     return L"OpenGL (manual)";

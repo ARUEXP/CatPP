@@ -1266,9 +1266,9 @@ static DWORD WINAPI instProbeProc(LPVOID param)
     std::wstring njExe = findNinja(dirOfPath(cmExe));
     std::wstring gppExe = resolveCompilerPath(arg->compilerSnapshot);
     const MsBuildInfo &mb = probeMsBuild();
-    bool needBuild = !arg->fromCreate || arg->spec.projType == 1 || (arg->spec.projType == 2 && arg->spec.glMode != 2);
+    bool needBuild = !arg->fromCreate || (arg->spec.projType == 1 && arg->spec.glMode == 1) || (arg->spec.projType == 2 && arg->spec.glMode != 2);
     bool needGl = !arg->fromCreate || (arg->spec.projType == 2 && arg->spec.glMode != 2);
-    bool needLw = !arg->fromCreate || arg->spec.projType == 1 ||
+    bool needLw = !arg->fromCreate || (arg->spec.projType == 1 && arg->spec.glMode == 1) ||
                   (arg->spec.projType == 2 && arg->spec.glMode == 0) ||
                   (arg->spec.projType == 2 && arg->spec.glMode == 1 && (arg->spec.useLightweight || mb.exe.empty()));
     bool anyMissing = false;
@@ -1713,12 +1713,12 @@ static void startCreateProject()
     PendingProjSpec spec;
     spec.valid = true;
     spec.projType = gStartType;
-    spec.glMode = gStartGlMode;
+    spec.glMode = (gStartType == 1) ? gStartCppMode : gStartGlMode;
     spec.glVer = std::clamp(gStartGlVer, 0, kNumGlVers - 1);
     spec.useLightweight = gStartUseLightweight || (gMsBuildReady.load() && gMsBuildInfo.exe.empty());
     spec.name = safeName;
     spec.dir = base;
-    if (spec.projType == 0 || (spec.projType == 2 && spec.glMode == 2))
+    if (spec.projType == 0 || (spec.projType == 1 && spec.glMode == 0) || (spec.projType == 2 && spec.glMode == 2))
     {
         launchCreateProjectJob(spec);
         return;

@@ -1172,8 +1172,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
                     if (id == 1) { gStartPage = 0; gStartEditField = 12; syncInCursor(12, gStartName, true); }
                     else if (id == 2) { gStartPage = 1; gStartEditField = 0; loadRecentProjects(); }
                     else if (id == 3 || id == 4) { gStartOpen = false; gStartEditField = 0; }
-                    else if (id >= 10 && id <= 12) { gStartType = id - 10; if (gStartType == 1 || gStartType == 2) refreshStartCmakeInfo(); }
+                    else if (id >= 10 && id <= 12) { gStartType = id - 10; if ((gStartType == 1 && gStartCppMode == 1) || gStartType == 2) refreshStartCmakeInfo(); }
                     else if (id >= 20 && id <= 22) gStartGlMode = id - 20;
+                    else if (id == 25) gStartCppMode = 0;
+                    else if (id == 26) { gStartCppMode = 1; refreshStartCmakeInfo(); }
                     else if (id == 60) { gStartGlVerDrop = !gStartGlVerDrop; gStartGlVerHover = -1; }
                     else if (id == 61) gStartUseLightweight = true;
                     else if (id == 62) gStartUseLightweight = false;

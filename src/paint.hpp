@@ -2831,7 +2831,7 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             int viewTop = tabBar.bottom;
             int viewBot = std::max(viewTop + 1, py + ph - dpx(62));
             int contentTotal = (gStartType == 2) ? dpx(350)
-                              : ((gStartType == 1 && !cmakeInfoSnap.empty()) ? dpx(214) : dpx(176));
+                              : ((gStartType == 1) ? ((gStartCppMode == 1 && !cmakeInfoSnap.empty()) ? dpx(278) : dpx(250)) : dpx(176));
             gStartFormMaxScroll = std::max(0, contentTotal - std::max(1, viewBot - viewTop));
             gStartFormScroll = std::clamp(gStartFormScroll, 0, gStartFormMaxScroll);
             RECT viewClip{px + 1, viewTop, px + pw - 1, viewBot};
@@ -2880,12 +2880,31 @@ static void paint(HDC hdc, int w, int h, const RECT *dirtyRc = NULL)
             addFormHit(brwRc, 32);
             yy += dpx(48);
 
-            if (gStartType == 1 && !cmakeInfoSnap.empty())
+            if (gStartType == 1)
             {
-                SelectObject(dc, gFontUI);
                 SetTextColor(dc, t.muted);
-                RECT cmRc{px + pad, yy + dpx(4), px + pw - pad, yy + dpx(26)};
-                DrawTextW(dc, cmakeInfoSnap.c_str(), -1, &cmRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                RECT lb2{px + pad, yy, px + pad + innerW, yy + dpx(18)};
+                DrawTextW(dc, L"C++ Setup Mode", -1, &lb2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                yy += dpx(22);
+                int cw2 = (innerW - gap) / 2;
+                static const wchar_t *cppModes[2] = {L"Normal", L"CMake"};
+                for (int i = 0; i < 2; i++)
+                {
+                    RECT br{px + pad + i * (cw2 + gap), yy, px + pad + i * (cw2 + gap) + cw2, yy + dpx(32)};
+                    bool sel = (gStartCppMode == i), hov = (gStartHover == 25 + i);
+                    roundFill(dc, br, dpx(6), sel ? t.accent : (hov ? t.lineHl : surf), sel ? t.accent : t.border);
+                    SetTextColor(dc, sel ? onAcc : t.text);
+                    DrawTextW(dc, cppModes[i], -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    addFormHit(br, 25 + i);
+                }
+                yy += dpx(40);
+                if (gStartCppMode == 1 && !cmakeInfoSnap.empty())
+                {
+                    SelectObject(dc, gFontUI);
+                    SetTextColor(dc, t.muted);
+                    RECT cmRc{px + pad, yy, px + pw - pad, yy + dpx(22)};
+                    DrawTextW(dc, cmakeInfoSnap.c_str(), -1, &cmRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                }
             }
             if (gStartType == 2)
             {
